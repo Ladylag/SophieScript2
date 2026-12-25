@@ -1,4 +1,4 @@
-# SophieScript2 — design
+﻿# SophieScript2 â€” design
 
 A modern replacement for Sophie's decade-old SophieScript (a WoW addon that
 painted a pixel colour which AutoHotkey watched), for retail WoW 12.1.7
@@ -22,19 +22,19 @@ Plain (non-secret) values the addon *can* still use, verified in game with
 | `C_UnitAuras.GetPlayerAuraBySpellID` (nil or table) | yes |
 | `UnitExists`, `UnitCanAttack`, `UnitIsDead`, `UnitAffectingCombat` | yes |
 | `UnitName` | yes |
-| `C_NamePlate.GetNamePlates()` | yes (but `np.namePlateUnitToken` is nil in 12.x — the token is `np.UnitFrame.unit`) |
+| `C_NamePlate.GetNamePlates()` | yes (but `np.namePlateUnitToken` is nil in 12.x â€” the token is `np.UnitFrame.unit`) |
 | `UnitHealth`, `UnitHealthMax`, `UnitPower`, `UnitPowerMax` | **NO (secret)** |
 
 ## The solution: path 3 + a memory beacon
 
 Three paths were considered:
 
-1. **Unlock Lua** (patch the secret-value checks in Wow.exe) — touches code
+1. **Unlock Lua** (patch the secret-value checks in Wow.exe) â€” touches code
    pages and hooks; exactly what Warden hashes for. Rejected as the default.
-2. **Pure AHK / pixel bridge** (what the old addon did) — cannot carry the
+2. **Pure AHK / pixel bridge** (what the old addon did) â€” cannot carry the
    secret numbers, so it cannot do HP/rage thresholds. Dropped as the product
    (kept only as a test harness).
-3. **External reader** — a separate process that only calls
+3. **External reader** â€” a separate process that only calls
    `ReadProcessMemory` (no injection, no hooks, no writes to Wow.exe) and
    sends keys with `SendInput` (real scancodes, jittered timing, only while
    Wow.exe is the foreground window). **Chosen.**
@@ -50,17 +50,17 @@ Instead the **addon** hands the numbers over through the UI:
   the secret number. `SetValue` accepts a secret number and the C++ widget
   stores `[max][value]` as two adjacent float32s.
 * The reader scans Wow.exe memory for the magic float and reads the float
-  right after it — **the secret value, with no WoW struct offsets at all**.
+  right after it â€” **the secret value, with no WoW struct offsets at all**.
 * float32 spacing at 1.2e8 is 8, so magic values step by 8:
   `MAGIC = 123456000`, channel *i* = `MAGIC + (i-1)*8`.
 * All magic values are within 64 ULPs of MAGIC, so the top three bytes of the
-  little-endian float are identical → **one 3-byte search** over readable
-  memory finds every channel (≈20 s once per process, cached in
+  little-endian float are identical â†’ **one 3-byte search** over readable
+  memory finds every channel (â‰ˆ20 s once per process, cached in
   `beacon_cache.json` and reused while the `calibrate` channel still reads 777).
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (135 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (176 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -83,6 +83,15 @@ Instead the **addon** hands the numbers over through the UI:
 | 106-114 | playerAuraCount, playerAura1..8 | aura spell IDs on the player |
 | 115 | enabled | 1 = rotation ON, 0 = OFF (the backtick toggle) |
 | 116-135 | key1..key20 | numeric key code the reader should press for trigger i (0 = none read) |
+| 136 | cdNow | GetTime() at the moment the cooldowns were read |
+| 137-156 | cdStart1..cdStart20 | C_Spell.GetSpellCooldown(spell).startTime per trigger |
+| 157-176 | cdDur1..cdDur20 | C_Spell.GetSpellCooldown(spell).duration per trigger |
+
+`C_Spell.IsSpellUsable` ignores cooldowns (it stays true while a spell is on
+cooldown) and in combat the cooldown numbers are secret, so the addon publishes
+startTime/duration raw and the reader skips a trigger while
+`cdStart + cdDur - cdNow > 0.2`. Without this the rotation sticks on the
+highest-priority spell forever.
 
 ### Reading the player's real key bindings
 
@@ -145,7 +154,7 @@ plates   total=1 attackable=1 in_melee_range=1
 ```
 
 and in combat the reader chose Slam (mask 64 = bit 7), pressed F7 via
-SendInput, and rage fell 100 → 80 → 71 → 47 (Slam costs rage) until the dummy
+SendInput, and rage fell 100 â†’ 80 â†’ 71 â†’ 47 (Slam costs rage) until the dummy
 died, then Acquire Target (Tab) re-targeted it.
 
 Second run (same day, after the tutorial kill levelled the character to 3 and
@@ -194,9 +203,20 @@ so GitHub is the transport instead of a push:
 Easy start on the Gaming PC:
 
 * `C:\WoWScript\SophieScript2Reader\Start SophieScript2.cmd` -- cd to its
-  folder, uses `python` (pyenv shim) or falls back to
+  folder, sets UTF-8 env, uses `python` (pyenv shim) or falls back to
   `C:\Users\ladyl\.pyenv\pyenv-win\versions\3.13.2\python.exe`, runs
-  `ss2reader.py %*`, pauses at the end.
+  `launch.py %*` and pauses at the end.
+* `launch.py` is the single-instance launcher: it finds any other running
+  `ss2reader.py` / `launch.py` python process (via
+  `Get-CimInstance Win32_Process`) and kills it, then runs the reader
+  in-process. So clicking the desktop shortcut always means "restart with
+  the latest code", and there is never more than one reader.
+* Live self-update: at start, and again every 60 s (`UPDATE_CHECK_SECS`),
+  the reader downloads the GitHub zip (`update.py`) and copies any changed
+  file into place. If anything changed it re-execs itself (`os.execv`) so
+  new reader code applies immediately; addon changes still need `/reload`.
+  **Push before running the reader locally on VRQUEEN** -- otherwise the
+  update overwrites uncommitted local edits.
 * `install.cmd` (run once) creates `SophieScript2.lnk` on the Desktop and in
   the Startup folder pointing at that .cmd, so the reader can start at login.
 
@@ -227,14 +247,14 @@ The reader can be watched from VRQUEEN while Sophie plays:
   does memory signature scans, code-page hashing, MPQ hashing, module/driver
   name lookups and API-hook detection.
 * A 2021 banwave hit controller-mapping tools for "input not from keyboard or
-  mouse" — so input shape matters: real scancodes, human-like jitter, only
+  mouse" â€” so input shape matters: real scancodes, human-like jitter, only
   while the game is focused.
 * Path 3 does none of the things Warden looks for structurally: no code
   patching, no hooks, no injected DLL, no writes to the process. It only
   reads memory and sends keyboard input. Nothing is guaranteed, but this is
   the least-detectable of the three paths.
 * The beacon depends only on the StatusBar widget's `[max][value]` float pair
-  — a layout that has been stable for a decade — and self-checks it every run
+  â€” a layout that has been stable for a decade â€” and self-checks it every run
   via the calibrate channel, so a patch that changes it is detected, not
   silently wrong.
 
@@ -242,7 +262,7 @@ The reader can be watched from VRQUEEN while Sophie plays:
 
 `ci/ci.py` on VRQUEEN (the dev box):
 
-1. Reads `.build.info` → `Version` (currently `12.1.7.71586`) → interface
+1. Reads `.build.info` â†’ `Version` (currently `12.1.7.71586`) â†’ interface
    number `120107`, rewrites `## Interface:` in `SophieScript2.toc`.
 2. Lua syntax check of every addon file (lupa), Python syntax check.
 3. Live self-test when Wow.exe is running: locate all 115 beacon channels,
