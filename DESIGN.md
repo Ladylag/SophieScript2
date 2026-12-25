@@ -374,6 +374,11 @@ PATH runs the pyenv shim). The reader needs only the standard library.
   `find_pid()` with the attached Wow.exe pid; if the game restarted it opens a
   fresh `WowMem(newpid)` and rescans (found 2026-12-25: the reader stayed on a
   dead pid after a game restart and pressed nothing).
+* Press lockout: after pressing an entry the reader ignores that spell (keyed by
+  spell ID, or by entry index for key entries) for `PRESS_LOCKOUT` = 0.4 s, so
+  it does not press again before the addon's 0.1 s beacon tick has published
+  the new cooldown / GCD (found 2026-12-25: a second press 0.12 s later made
+  the game say "not ready yet").
 * Press rate: at most one key per 0.12 s, 30-80 ms random delay before
   SendInput, only while Wow.exe is the foreground window.
 * `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is
