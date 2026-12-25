@@ -4,7 +4,7 @@
 
 local SS = {}
 _G.SophieScript2 = SS
-SS.version = "0.2.0"
+SS.version = "0.3.0"
 SS.enabled = true
 
 -- Bindings.xml strings (Key Bindings -> AddOns -> SophieScript2)
@@ -59,6 +59,12 @@ local function OnUpdate(self, elapsed)
 	acc = acc + elapsed
 	if acc < TICK then return end
 	acc = 0
+	if SS.rebindPending and not InCombatLockdown() and SS.Bridge and SS.Bridge.ReadBindings then
+		SS.rebindPending = false
+		SS.Bridge:ReadBindings(true)
+		SS.LastBind = GetTime()
+		if SS.debug then log("bindings re-read") end
+	end
 	if SS.Beacon then SS.Beacon:Update() end
 	if not SS.enabled or not SS.Bridge or not SS.Bridge.frame then return end
 	local idx = SS.EvaluateTriggers()
@@ -71,6 +77,10 @@ f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
 f:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+-- keep the reader's keys in step with the player's real key bindings
+f:RegisterEvent("UPDATE_BINDINGS")
+f:RegisterEvent("UPDATE_MACROS")
+f:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 f:SetScript("OnUpdate", OnUpdate)
 
 f:SetScript("OnEvent", function(self, event, ...)
@@ -82,11 +92,14 @@ f:SetScript("OnEvent", function(self, event, ...)
 			SS.db.enabled = SS.db.enabled ~= false
 			SS.enabled = SS.db.enabled
 		end
+	elseif event == "UPDATE_BINDINGS" or event == "UPDATE_MACROS" or event == "ACTIONBAR_SLOT_CHANGED" then
+		-- debounced: the 0.1 s tick re-reads the bindings once we are out of combat
+		SS.rebindPending = true
 	elseif event == "PLAYER_LOGIN" then
 		SS.Bridge:Init()
 		if SS.Beacon then SS.Beacon:Init() end
 		if not InCombatLockdown() then
-			SS.Bridge:BindAll()
+			SS.Bridge:ReadBindings(true)
 			-- backtick = rotation on/off.  Bindings.xml gives it as the
 			-- default key; this covers a key that is currently unbound.
 			local okA, action = pcall(GetBindingAction, "`")
@@ -99,7 +112,8 @@ f:SetScript("OnEvent", function(self, event, ...)
 		msg(string.format("v%s loaded. ` toggles, /ss for commands.", SS.version))
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		-- Rebinding only works out of combat; refresh after every fight.
-		SS.Bridge:BindAll()
+		SS.rebindPending = false
+		SS.Bridge:ReadBindings(true)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		local unit, castGUID, spellID = ...
 		if unit == "player" and spellID and not (issecretvalue and issecretvalue(spellID)) then
@@ -120,7 +134,7 @@ local function checkReport()
 	msg("── trigger check ──")
 	for i, trig in ipairs(SS.Triggers) do
 		local ok, res = pcall(trig.Cond)
-		local key = SS.Bridge.Keys[i]
+		local key = SS.Bridge.KeyFor(i)
 		local action = key and select(2, pcall(GetBindingAction, key)) or "?"
 		msg(string.format("%2d %-20s %-5s key=%-9s bind=%s", i, trig.Name,
 			(ok and res) and "ON" or (ok and "off" or "ERR"), tostring(key), tostring(action)))
@@ -210,9 +224,14 @@ function SS.HandleSlash(input)
 		SS.SetEnabled(not SS.enabled)
 	elseif cmd == "panel" then
 		if SS.TogglePanel then SS.TogglePanel() end
-	elseif cmd == "bind" then
+	elseif cmd == "bind" or cmd == "rebind" then
+		-- re-read the player's key bindings now (also happens on UPDATE_BINDINGS)
+		SS.Bridge:ReadBindings(true)
+		msg("bindings re-read: " .. tostring(SS.Bridge.boundCount or 0) .. "/" .. #SS.Triggers .. " triggers have a key")
+		for _, l in ipairs(SS.Bridge:BindingReport()) do msg(l) end
+	elseif cmd == "bindall" then
 		local ok, bound, failed = SS.Bridge:BindAll()
-		msg("bind: " .. tostring(bound) .. " ok, failed=" .. table.concat(failed or {}, ","))
+		msg("bindall: " .. tostring(bound) .. " ok, failed=" .. table.concat(failed or {}, ","))
 	elseif cmd == "check" then
 		checkReport()
 	elseif cmd == "dump" then

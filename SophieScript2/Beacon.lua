@@ -73,6 +73,9 @@ names[#names + 1] = "playerAuraCount"
 for i = 1, B.AURAS_PLAYER do names[#names + 1] = "playerAura" .. i end
 -- rotation on/off (backtick binding); the reader only presses keys when 1
 names[#names + 1] = "enabled"
+-- the key code the reader should press for each trigger (see Bridge.lua)
+B.KEY_CHANNELS = #SS.Triggers
+for i = 1, B.KEY_CHANNELS do names[#names + 1] = "key" .. i end
 
 B.Channels = names
 
@@ -273,6 +276,14 @@ function B:Update()
 	for i = 1, B.AURAS_PLAYER do vals["playerAura" .. i] = pids[i] or 0 end
 
 	vals.enabled = SS.enabled and 1 or 0
+
+	-- the player's real key binding for each trigger (0 = unknown; the reader
+	-- then falls back to its own F-key list)
+	local read = SS.Bridge and SS.Bridge.read
+	for i = 1, B.KEY_CHANNELS do
+		local r = read and read[i]
+		vals["key" .. i] = (r and r.code) or 0
+	end
 
 	self.values = vals
 

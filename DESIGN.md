@@ -60,7 +60,7 @@ Instead the **addon** hands the numbers over through the UI:
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (115 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (135 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -82,6 +82,32 @@ Instead the **addon** hands the numbers over through the UI:
 | 101-105 | np{i}_isEnemy | nameplate i attackable |
 | 106-114 | playerAuraCount, playerAura1..8 | aura spell IDs on the player |
 | 115 | enabled | 1 = rotation ON, 0 = OFF (the backtick toggle) |
+| 116-135 | key1..key20 | numeric key code the reader should press for trigger i (0 = none read) |
+
+### Reading the player's real key bindings
+
+The addon does not impose keys: `Bridge.lua` reads what the player actually
+presses for each trigger spell and publishes a numeric **key code** on channel
+`key<i>`.
+
+* `Br:FindKey(spellID)` looks first at the action bars (and pet/stance bars):
+  it walks the button frames (`ActionButton1..12`, `MultiBar*Button*`,
+  `StanceButton*`, `PetActionButton*`), reads `frame.action` (the action slot),
+  compares `GetActionInfo(slot)` with the spell (or `GetMacroSpell` for a
+  macro whose first spell is it), and then takes `GetBindingKey("<BAR>BUTTON<n>")`.
+  The first one that maps to a key the reader can press wins.
+* Otherwise it falls back to a direct `GetBindingKey("SPELL <name>")` binding
+  (Key Bindings -> Other).
+* If neither exists, `ReadBindings(true)` binds a free F-key to
+  `SPELL <name>` as a last resort (out of combat only) and marks it `auto`.
+* Key code = base * 8 + mods (mods 1 SHIFT, 2 CTRL, 4 ALT). The base table is
+  shared: `Br.KeyIds` in Bridge.lua and `KEY_NAMES` / `SCAN` in ss2reader.py
+  (digits, `-`, `=`, F1-F12, A-Z, punctuation, SPACE, TAB). A key outside the
+  table reads as 0 and the reader falls back to its old F1..F12 list.
+* Refreshed on `PLAYER_LOGIN`, `PLAYER_REGEN_ENABLED`, and the events
+  `UPDATE_BINDINGS`, `UPDATE_MACROS`, `ACTIONBAR_SLOT_CHANGED` (debounced to
+  the next 0.1 s tick, out of combat). `/ss bind` re-reads on demand and
+  prints the report; `/ss bindings` prints it without re-reading.
 
 Nameplates are sorted attackable-first, so `np1..npN` are the enemies.
 
@@ -246,7 +272,8 @@ PATH runs the pyenv shim). The reader needs only the standard library.
 * Addon name `SophieScript2`; global table `SophieScript2`; `/ss` commands.
 * Keybinds F1..F12 / SHIFT-F1..SHIFT-F8 as listed above.
 * AutoHotkey dropped as a product (kept only as an old test harness).
-* Beacon: `MAGIC = 123456000`, `STEP = 8`, 115 channels, calibrate = 777.
+* Beacon: `MAGIC = 123456000`, `STEP = 8`, 135 channels (115 + key1..key20),
+  calibrate = 777.
 * Toggle key: backtick. Sent to WoW as VK_OEM_3 works; a SendInput scancode
   0x29 alone did not trigger the binding in testing (the reader's F-key
   scancodes do work).

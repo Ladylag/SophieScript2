@@ -64,6 +64,11 @@ for _i in range(1, NP + 1):
 CHANNELS.append("playerAuraCount")
 CHANNELS += [f"playerAura{i}" for i in range(1, AURAS_PLAYER + 1)]
 CHANNELS.append("enabled")   # rotation on/off, toggled by the ` binding
+# the key code the reader should press for each trigger (0 = unknown: the
+# addon could not read a binding, fall back to KEYS below).  Codes are defined
+# by the shared table in the addon's Bridge.lua.
+N_TRIGGERS = 20
+CHANNELS += [f"key{i}" for i in range(1, N_TRIGGERS + 1)]
 
 MAGIC = 123456000
 STEP = 8
@@ -243,9 +248,57 @@ class INPUT(ctypes.Structure):
 SCAN = {
     "F1": 0x3B, "F2": 0x3C, "F3": 0x3D, "F4": 0x3E, "F5": 0x3F, "F6": 0x40,
     "F7": 0x41, "F8": 0x42, "F9": 0x43, "F10": 0x44, "F11": 0x57, "F12": 0x58,
-    "Tab": 0x0F,
+    "Tab": 0x0F, "TAB": 0x0F,
+    "1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07,
+    "7": 0x08, "8": 0x09, "9": 0x0A, "0": 0x0B, "-": 0x0C, "=": 0x0D,
+    "Q": 0x10, "W": 0x11, "E": 0x12, "R": 0x13, "T": 0x14, "Y": 0x15, "U": 0x16,
+    "I": 0x17, "O": 0x18, "P": 0x19, "[": 0x1A, "]": 0x1B,
+    "A": 0x1E, "S": 0x1F, "D": 0x20, "F": 0x21, "G": 0x22, "H": 0x23, "J": 0x24,
+    "K": 0x25, "L": 0x26, ";": 0x27, "'": 0x28, "`": 0x29, "\\": 0x2B,
+    "Z": 0x2C, "X": 0x2D, "C": 0x2E, "V": 0x2F, "B": 0x30, "N": 0x31, "M": 0x32,
+    ",": 0x33, ".": 0x34, "/": 0x35, "SPACE": 0x39,
 }
 SHIFT_SCAN = 0x2A
+MOD_SCAN = {"SHIFT": 0x2A, "CTRL": 0x1D, "ALT": 0x38}
+
+# Shared key-code vocabulary (must match Br.KeyIds in the addon's Bridge.lua):
+# code = base * 8 + mods, mods: 1 SHIFT, 2 CTRL, 4 ALT.
+KEY_NAMES = {
+    1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6", 7: "7", 8: "8", 9: "9", 10: "0",
+    11: "-", 12: "=",
+    13: "F1", 14: "F2", 15: "F3", 16: "F4", 17: "F5", 18: "F6",
+    19: "F7", 20: "F8", 21: "F9", 22: "F10", 23: "F11", 24: "F12",
+    25: "A", 26: "B", 27: "C", 28: "D", 29: "E", 30: "F", 31: "G", 32: "H", 33: "I",
+    34: "J", 35: "K", 36: "L", 37: "M", 38: "N", 39: "O", 40: "P", 41: "Q", 42: "R",
+    43: "S", 44: "T", 45: "U", 46: "V", 47: "W", 48: "X", 49: "Y", 50: "Z",
+    51: ";", 52: "'", 53: ",", 54: ".", 55: "/", 56: "\\", 57: "[", 58: "]", 59: "`",
+    60: "SPACE", 61: "TAB",
+}
+
+
+def key_name_from_code(code):
+    """Key code from beacon channel keyN -> 'SHIFT-F3' etc., or None."""
+    if code is None:
+        return None
+    try:
+        c = int(round(float(code)))
+    except (TypeError, ValueError):
+        return None
+    if c <= 0:
+        return None
+    base, mod = c // 8, c % 8
+    name = KEY_NAMES.get(base)
+    if not name:
+        return None
+    parts = []
+    if mod & 4:
+        parts.append("ALT")
+    if mod & 2:
+        parts.append("CTRL")
+    if mod & 1:
+        parts.append("SHIFT")
+    parts.append(name)
+    return "-".join(parts)
 
 
 def _key_event(scancode, up=False):
@@ -256,24 +309,46 @@ def _key_event(scancode, up=False):
 
 
 def send_key(key):
-    """Press a key given in the addon's binding notation ('F7', 'SHIFT-F3', 'Tab')."""
-    shift = False
-    if key.startswith("SHIFT-"):
-        shift = True
-        key = key[len("SHIFT-"):]
-    sc = SCAN.get(key)
+    """Press a key given in WoW binding notation ('F7', 'SHIFT-F3', 'CTRL-1', 'TAB')."""
+    if not key:
+        return False
+    mods = []
+    rest = key.upper()
+    changed = True
+    while changed:
+        changed = False
+        for pre in ("SHIFT-", "CTRL-", "ALT-"):
+            if rest.startswith(pre):
+                mods.append(pre[:-1])
+                rest = rest[len(pre):]
+                changed = True
+                break
+    sc = SCAN.get(rest)
+    if sc is None:
+        sc = SCAN.get(key)
     if sc is None:
         return False
     events = []
-    if shift:
-        events.append(_key_event(SHIFT_SCAN))
+    for m in mods:
+        events.append(_key_event(MOD_SCAN[m]))
     events.append(_key_event(sc))
     events.append(_key_event(sc, up=True))
-    if shift:
-        events.append(_key_event(SHIFT_SCAN, up=True))
+    for m in reversed(mods):
+        events.append(_key_event(MOD_SCAN[m], up=True))
     arr = (INPUT * len(events))(*events)
     user32.SendInput(len(events), ctypes.byref(arr), ctypes.sizeof(INPUT))
     return True
+
+
+_fg_cache = [0.0, False]
+
+
+def wow_foreground_cached(ttl=1.0):
+    now = time.time()
+    if now - _fg_cache[0] > ttl:
+        _fg_cache[1] = wow_foreground()
+        _fg_cache[0] = now
+    return _fg_cache[1]
 
 
 def wow_foreground():
@@ -364,7 +439,8 @@ def choose(state):
             continue
         if extra is not None and not extra(state):
             continue
-        key = key_override or KEYS[i - 1]
+        # the key the addon read from the player's real bindings wins
+        key = key_name_from_code(state.get(f"key{i}")) or key_override or KEYS[i - 1]
         return i, name, key
     return 0, None, None
 
@@ -399,6 +475,12 @@ def describe(vals):
                      f"range={n(f'np{i}_inRange')} "
                      f"auras({n(f'np{i}_auraCount')})={[a for a in au if a]}")
     lines.append(f"mask     {n('mask')} ({n('mask'):020b})")
+    keys = []
+    for i in range(1, N_TRIGGERS + 1):
+        k = key_name_from_code(vals.get(f"key{i}"))
+        if k:
+            keys.append(f"{i}:{k}")
+    lines.append("keys     " + (" ".join(keys) if keys else "(none read yet)"))
     return "\n".join(lines)
 
 
@@ -441,6 +523,9 @@ def snapshot(state, chosen, presses, last_press):
         "plates": plates,
         "chosen": {"index": chosen[0], "name": chosen[1], "key": chosen[2]} if chosen[0] else None,
         "presses": presses, "lastPress": last_press,
+        "keys": {str(i): (key_name_from_code(state.get(f"key{i}")) or "")
+                 for i in range(1, N_TRIGGERS + 1)},
+        "foreground": bool(wow_foreground_cached()),
     }
 
 
