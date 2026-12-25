@@ -370,6 +370,10 @@ PATH runs the pyenv shim). The reader needs only the standard library.
   hpAbove / rageAtLeast / rageBelow); the default rotation sets Impending
   Victory hp < 70%. Acquire Target (key entry, Tab) is pressed only when
   targetExists == 0 and at most every 1.5 s.
+* Reader reattach: when calibrate stops reading 777 the loop compares
+  `find_pid()` with the attached Wow.exe pid; if the game restarted it opens a
+  fresh `WowMem(newpid)` and rescans (found 2026-12-25: the reader stayed on a
+  dead pid after a game restart and pressed nothing).
 * Press rate: at most one key per 0.12 s, 30-80 ms random delay before
   SendInput, only while Wow.exe is the foreground window.
 * `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is
