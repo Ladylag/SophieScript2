@@ -1,0 +1,14 @@
+## Interface: 120107
+## Title: SophieScript2
+## Notes: Secret-safe rotation helper (Prot Warrior first)
+## Author: Sophie
+## Version: 0.1.0
+## SavedVariables: SophieScript2DB
+
+Core.lua
+Spells.lua
+Conditions.lua
+Triggers.lua
+Bridge.lua
+Beacon.lua
+UI.lua

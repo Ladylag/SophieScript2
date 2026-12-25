@@ -1,0 +1,176 @@
+# SophieScript2 — design
+
+A modern replacement for Sophie's decade-old SophieScript (a WoW addon that
+painted a pixel colour which AutoHotkey watched), for retail WoW 12.1.7
+(Midnight) where the addon Lua API hands out **secret values** in combat.
+
+## The problem
+
+In 12.0+ `UnitHealth`, `UnitHealthMax`, `UnitPower`, `UnitPowerMax`,
+`UnitHealthPercent` return *secret* numbers. Addon Lua cannot compare, add or
+otherwise use them (measured in game: `attempt to compare local 'h' (a secret
+number value, while execution tainted by ...)`). So the addon cannot decide
+"am I below 70% health?" or "do I have enough rage?".
+
+Plain (non-secret) values the addon *can* still use, verified in game with
+`issecretvalue`:
+
+| API | plain? |
+|---|---|
+| `C_Spell.IsSpellUsable`, `C_Spell.IsSpellInRange` | yes |
+| `C_SpellBook.IsSpellKnown` | yes |
+| `C_UnitAuras.GetPlayerAuraBySpellID` (nil or table) | yes |
+| `UnitExists`, `UnitCanAttack`, `UnitIsDead`, `UnitAffectingCombat` | yes |
+| `UnitName` | yes |
+| `C_NamePlate.GetNamePlates()` | yes (but `np.namePlateUnitToken` is nil in 12.x — the token is `np.UnitFrame.unit`) |
+| `UnitHealth`, `UnitHealthMax`, `UnitPower`, `UnitPowerMax` | **NO (secret)** |
+
+## The solution: path 3 + a memory beacon
+
+Three paths were considered:
+
+1. **Unlock Lua** (patch the secret-value checks in Wow.exe) — touches code
+   pages and hooks; exactly what Warden hashes for. Rejected as the default.
+2. **Pure AHK / pixel bridge** (what the old addon did) — cannot carry the
+   secret numbers, so it cannot do HP/rage thresholds. Dropped as the product
+   (kept only as a test harness).
+3. **External reader** — a separate process that only calls
+   `ReadProcessMemory` (no injection, no hooks, no writes to Wow.exe) and
+   sends keys with `SendInput` (real scancodes, jittered timing, only while
+   Wow.exe is the foreground window). **Chosen.**
+
+### The beacon transport
+
+Path 3 needs the secret numbers out of the game. Reading them from WoW's
+`CGUnit` structs would mean reverse-engineering offsets that move every patch.
+Instead the **addon** hands the numbers over through the UI:
+
+* Each beacon channel is a `StatusBar` frame (`SS2Beacon_<channel>`, 4x4 px,
+  alpha 0) whose `max` is a unique **magic float** and whose `value` is set to
+  the secret number. `SetValue` accepts a secret number and the C++ widget
+  stores `[max][value]` as two adjacent float32s.
+* The reader scans Wow.exe memory for the magic float and reads the float
+  right after it — **the secret value, with no WoW struct offsets at all**.
+* float32 spacing at 1.2e8 is 8, so magic values step by 8:
+  `MAGIC = 123456000`, channel *i* = `MAGIC + (i-1)*8`.
+* All magic values are within 64 ULPs of MAGIC, so the top three bytes of the
+  little-endian float are identical → **one 3-byte search** over readable
+  memory finds every channel (≈20 s once per process, cached in
+  `beacon_cache.json` and reused while the `calibrate` channel still reads 777).
+* Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
+  reader does not see 777 next to its magic it re-scans.
+
+### Channel layout (114 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+
+| # | channel | meaning |
+|---|---|---|
+| 1-4 | health, healthMax, power, powerMax | player (secret numbers) |
+| 5-6 | targetHealth, targetHealthMax | target |
+| 7 | enemyCount | attackable, alive nameplates |
+| 8 | inCombat | 1/0 |
+| 9 | targetExists | 1/0 |
+| 10 | calibrate | 777 |
+| 11 | dead | player dead 1/0 |
+| 12 | targetIsEnemy | 1/0 |
+| 13 | nameplateCount | all nameplates |
+| 14 | petCount | attackable nameplates with Slam in range |
+| 15 | mask | bitmask of triggers whose plain conditions pass |
+| 16-22 | targetAuraCount, targetAura1..6 | aura spell IDs on the target |
+| 23-30 | targetName1..8 | target name, 3 UTF-8 bytes per channel (24 bytes) |
+| 31-60 | np{i}_health/healthMax/inRange/auraCount/aura1/aura2 | nameplate i = 1..5 |
+| 61-100 | np{i}_name1..8 | nameplate i name (3 bytes per channel) |
+| 101-105 | np{i}_isEnemy | nameplate i attackable |
+| 106-114 | playerAuraCount, playerAura1..8 | aura spell IDs on the player |
+
+Nameplates are sorted attackable-first, so `np1..npN` are the enemies.
+
+### Division of labour
+
+* **Addon** (`SophieScript2`): knows the rotation (20 triggers, priority
+  order), evaluates every *plain* condition (usable / in range / aura /
+  in-combat), and publishes the results as the `mask` bit (bit i-1 = trigger i
+  passes), plus all the raw numbers, names and aura IDs.
+* **Reader** (`SophieScript2Reader/ss2reader.py`): reads the beacon, applies
+  the *secret-number* thresholds the addon cannot (`hp% < 70` for Impending
+  Victory, `enemyCount >= 2` for Shockwave, `>= 1` for Thunder Clap/Revenge),
+  picks the first matching trigger in the same priority order, and presses its
+  bound key.
+
+### Rotation (Protection Warrior, priority order)
+
+1 Shield Block, 2 Ignore Pain, 3 Shield Slam, 4 Thunder Clap, 5 Revenge,
+6 Execute, 7 Slam, 8 Pummel, 9 Thunderous Roar, 10 Ravager, 11 Avatar,
+12 Demoralizing Shout, 13 Shockwave, 14 Storm Bolt, 15 Impending Victory,
+16 Charge, 17 Taunt, 18 Battle Shout, 19 Defensive Stance, 20 Acquire Target.
+
+Keys: F1..F12 for 1-12, SHIFT-F1..SHIFT-F8 for 13-20 (set by the addon's
+Bridge.lua with `SetBinding("SPELL <name>")` + `SaveBindings(2)`).
+
+## Verified end-to-end (VRQUEEN, 2026-12-24)
+
+`Sophietest` (level 2 Human Warrior, Aegwynn) at the tutorial Combat Dummy:
+
+```
+player   hp=321/321 (100%) rage=0/100 combat=0 dead=0 calibrate=777.0
+target   exists=1 enemy=1 hp=78/78 name='Combat Dummy' auras(0)=[]
+plates   total=1 attackable=1 in_melee_range=1
+  np1    name='Combat Dummy' enemy=1 hp=78/78 range=1 auras(0)=[]
+```
+
+and in combat the reader chose Slam (mask 64 = bit 7), pressed F7 via
+SendInput, and rage fell 100 → 80 → 71 → 47 (Slam costs rage) until the dummy
+died, then Acquire Target (Tab) re-targeted it.
+
+## Warden / anti-cheat notes
+
+* Warden is a server-pushed module inside Wow.exe; it can change weekly. It
+  does memory signature scans, code-page hashing, MPQ hashing, module/driver
+  name lookups and API-hook detection.
+* A 2021 banwave hit controller-mapping tools for "input not from keyboard or
+  mouse" — so input shape matters: real scancodes, human-like jitter, only
+  while the game is focused.
+* Path 3 does none of the things Warden looks for structurally: no code
+  patching, no hooks, no injected DLL, no writes to the process. It only
+  reads memory and sends keyboard input. Nothing is guaranteed, but this is
+  the least-detectable of the three paths.
+* The beacon depends only on the StatusBar widget's `[max][value]` float pair
+  — a layout that has been stable for a decade — and self-checks it every run
+  via the calibrate channel, so a patch that changes it is detected, not
+  silently wrong.
+
+## CI and deployment
+
+`ci/ci.py` on VRQUEEN (the dev box):
+
+1. Reads `.build.info` → `Version` (currently `12.1.7.71586`) → interface
+   number `120107`, rewrites `## Interface:` in `SophieScript2.toc`.
+2. Lua syntax check of every addon file (lupa), Python syntax check.
+3. Live self-test when Wow.exe is running: locate all 114 beacon channels,
+   require `calibrate == 777`.
+4. Deploys the addon to the local `_retail_\Interface\AddOns` (robocopy).
+5. `--deploy-pc` copies the addon + reader to the Gaming PC (192.168.50.89,
+   Sophie's play machine) when it is reachable.
+6. `--push` commits and pushes to GitHub `Ladylag/SophieScript2`.
+
+## Assumptions / defaults ledger
+
+* Development box is VRQUEEN (192.168.50.175); deploy target is the Gaming PC
+  (192.168.50.89), AddOns at `C:\Program Files (x86)\World of Warcraft\_retail_\Interface\AddOns`.
+* Fresh Battle.net account (Starter Edition) in Bitwarden as
+  `battle.net (SophieScript dev)`, username `ladylowlatency+wow@gmail.com`,
+  BattleTag `SophieScript#1956`, DOB 1987-10-16. Never Sophie's real account.
+* Test character: `Sophietest`, Human Warrior, realm Aegwynn.
+* Addon name `SophieScript2`; global table `SophieScript2`; `/ss` commands.
+* Keybinds F1..F12 / SHIFT-F1..SHIFT-F8 as listed above.
+* AutoHotkey dropped as a product (kept only as an old test harness).
+* Beacon: `MAGIC = 123456000`, `STEP = 8`, 114 channels, calibrate = 777.
+* Reader scans one pass with the 3-byte float suffix; caches addresses in
+  `SophieScript2Reader/beacon_cache.json` keyed by WoW pid.
+* Thresholds applied reader-side: Impending Victory hp < 70%; Shockwave
+  enemyCount >= 2; Thunder Clap / Revenge enemyCount >= 1; Acquire Target
+  only when targetExists == 0 and at most every 1.5 s.
+* Press rate: at most one key per 0.12 s, 30-80 ms random delay before
+  SendInput, only while Wow.exe is the foreground window.
+* `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is
+  ready for turn-in and the tutorial step is "Open your Spellbook and find
+  Charge".

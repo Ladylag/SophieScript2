@@ -1,0 +1,14 @@
+# cloned third-party reference (own repo)
+WoWOffsetDumper/
+SophieScript/
+
+# local scratch / downloaded reference pages
+apidocs/
+*.html
+bnet_pw.txt
+
+# runtime artefacts
+SophieScript2Reader/__pycache__/
+SophieScript2Reader/beacon_cache.json
+__pycache__/
+*.pyc

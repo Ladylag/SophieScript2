@@ -1,0 +1,286 @@
+-- SophieScript2 / Beacon.lua
+--
+-- Secret-value beacon.
+--
+-- In 12.0+ the unit APIs return "secret" numbers that addon Lua cannot compare
+-- or do arithmetic on (an attempt to compare errors: "attempt to compare local
+-- 'h' (a secret number value, while execution tainted ...)").  The external
+-- reader (SophieScript2Reader) therefore needs the raw numbers.
+--
+-- We hand them over through the UI: each channel below is a StatusBar whose
+-- maximum is a unique "magic" float.  The C++ widget stores [max][value] as
+-- two adjacent float32s, so the reader scans Wow.exe memory for the magic max
+-- (a very unlikely value) and reads the float right after it -- the secret
+-- number, with no WoW structure offsets involved at all.
+--
+-- Channel 10 is a plain constant (777) used to self-check the offset: if the
+-- reader does not see 777 right after magic 123456072 it re-scans.
+--
+-- NOTE: float32 spacing at 1.2e8 is 8, so the magic values step by 8
+-- (123456001.0 would round to 123456000.0f and collide).  The base is
+-- deliberately not a round number so it does not collide with unrelated
+-- 1e8 floats in the process.
+
+local SS = _G.SophieScript2
+
+local B = {}
+SS.Beacon = B
+
+B.MAGIC = 123456000
+B.STEP = 8
+
+-- channel layout ------------------------------------------------------------
+-- 1..15   core state
+-- 16..22  target: aura count + 6 aura spell IDs
+-- 23..30  target name, 3 UTF-8 bytes per channel (24 bytes)
+-- 31..35  nameplate 1..5 health
+-- 36..40  nameplate 1..5 health max
+-- 41..45  nameplate 1..5 in melee-ish range (Slam)
+-- 46..50  nameplate 1..5 aura count
+-- 51..55  nameplate 1..5 aura 1 spell ID
+-- 56..60  nameplate 1..5 aura 2 spell ID
+-- 61..100 nameplate 1..5 name, 3 bytes per channel (8 channels each)
+-- 101..105 nameplate 1..5 is attackable (1/0)
+-- 106..114 player aura count + 8 aura spell IDs
+
+B.NP = 5          -- nameplates reported
+B.AURAS_TARGET = 6
+B.AURAS_NP = 2
+B.AURAS_PLAYER = 8
+B.NAME_CHANNELS = 8
+
+local names = {
+	"health", "healthMax", "power", "powerMax",
+	"targetHealth", "targetHealthMax", "enemyCount", "inCombat",
+	"targetExists", "calibrate", "dead", "targetIsEnemy",
+	"nameplateCount", "petCount", "mask",
+	"targetAuraCount",
+}
+for i = 1, B.AURAS_TARGET do names[#names + 1] = "targetAura" .. i end
+for i = 1, B.NAME_CHANNELS do names[#names + 1] = "targetName" .. i end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_health" end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_healthMax" end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_inRange" end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_auraCount" end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_aura1" end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_aura2" end
+for i = 1, B.NP do
+	for j = 1, B.NAME_CHANNELS do names[#names + 1] = "np" .. i .. "_name" .. j end
+end
+for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_isEnemy" end
+-- player auras (buffs/debuffs on the player)
+names[#names + 1] = "playerAuraCount"
+for i = 1, B.AURAS_PLAYER do names[#names + 1] = "playerAura" .. i end
+
+B.Channels = names
+
+B.bars = {}
+B.values = {}
+
+local function num(v)
+	if v == nil then return 0 end
+	if issecretvalue and issecretvalue(v) then return v end
+	return tonumber(v) or 0
+end
+
+local function plain(v)
+	if v == nil then return nil end
+	if issecretvalue and issecretvalue(v) then return nil end
+	return v
+end
+
+-- "SS2|" name -> 3-byte-per-channel numbers (bytes are UTF-8)
+local function packName(s, out, first)
+	for i = 1, B.NAME_CHANNELS do
+		local b0 = s:byte((i - 1) * 3 + 1) or 0
+		local b1 = s:byte((i - 1) * 3 + 2) or 0
+		local b2 = s:byte((i - 1) * 3 + 3) or 0
+		out[first + i - 1] = b0 + b1 * 256 + b2 * 65536
+	end
+end
+
+function B:Init()
+	if self.inited then return end
+	self.inited = true
+	for i, name in ipairs(self.Channels) do
+		local magic = self.MAGIC + (i - 1) * self.STEP
+		local f = CreateFrame("StatusBar", "SS2Beacon_" .. name, UIParent)
+		f:SetSize(4, 4)
+		f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+		f:SetMinMaxValues(0, magic)
+		f:SetValue(0)
+		f:SetAlpha(0)
+		f:Show()
+		self.bars[name] = f
+	end
+	-- text beacon: human-readable mirror of the names, for debugging
+	local t = UIParent:CreateFontString("SS2BeaconText", "ARTWORK", "GameFontNormalSmall")
+	t:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, -10)
+	t:SetText("SS2|")
+	self.text = t
+	self:Update()
+end
+
+-- aura spell IDs on a unit, debuffs first; returns count, {ids...}
+local function unitAuras(unit, max)
+	local ids = {}
+	local count = 0
+	-- GetAuraDataByIndex is 1-based and returns nil past the end
+	local i = 0
+	while true do
+		i = i + 1
+		local ok2, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, nil)
+		if not ok2 or not a then break end
+		count = count + 1
+		local sid = plain(a.spellId)
+		if sid and #ids < max then ids[#ids + 1] = sid end
+		if i > 64 then break end
+	end
+	return count, ids
+end
+
+local function nameplates()
+	local out = {}
+	local ok, list = pcall(C_NamePlate.GetNamePlates)
+	if not ok or not list then return out end
+	for i, np in ipairs(list) do
+		-- 12.x: np.namePlateUnitToken is nil; the token lives on the unit
+		-- frame (np.UnitFrame.unit == "nameplate1"), or derive it from the
+		-- frame name ("NamePlate1" -> "nameplate1").
+		local unit = np.namePlateUnitToken
+		if not unit then
+			local okU, u = pcall(function() return np.UnitFrame and np.UnitFrame.unit end)
+			if okU then unit = u end
+		end
+		if not unit then
+			local okN, nm = pcall(np.GetName, np)
+			if okN and type(nm) == "string" then
+				unit = "nameplate" .. (nm:match("(%d+)$") or i)
+			end
+		end
+		if unit then
+			local okC, can = pcall(UnitCanAttack, "player", unit)
+			local okD, dead = pcall(UnitIsDead, unit)
+			out[#out + 1] = {
+				unit = unit,
+				isEnemy = (okC and can == true and not (okD and dead == true)) and 1 or 0,
+			}
+		end
+	end
+	-- attackable plates first, so the reader's np1..npN are the enemies
+	table.sort(out, function(a, b) return a.isEnemy > b.isEnemy end)
+	return out
+end
+
+function B:Update()
+	if not self.inited then return end
+	local bars = self.bars
+	local vals = {}
+
+	-- player ---------------------------------------------------------------
+	vals.health = num(UnitHealth("player"))
+	vals.healthMax = num(UnitHealthMax("player"))
+	vals.power = num(UnitPower("player"))
+	vals.powerMax = num(UnitPowerMax("player"))
+	vals.calibrate = 777
+	vals.mask = (SS.BuildMask and SS.BuildMask()) or 0
+
+	local okD, d = pcall(UnitIsDead, "player")
+	vals.dead = (okD and d == true) and 1 or 0
+	vals.inCombat = 0
+	local okC, c = pcall(UnitAffectingCombat, "player")
+	if okC and c == true then vals.inCombat = 1 end
+
+	-- target ---------------------------------------------------------------
+	local targetExists = 0
+	local okE, exists = pcall(UnitExists, "target")
+	if okE and exists == true then targetExists = 1 end
+	vals.targetExists = targetExists
+
+	local targetName = ""
+	if targetExists == 1 then
+		vals.targetHealth = num(UnitHealth("target"))
+		vals.targetHealthMax = num(UnitHealthMax("target"))
+		local okC2, can = pcall(UnitCanAttack, "player", "target")
+		vals.targetIsEnemy = (okC2 and can == true) and 1 or 0
+		local okN, tn = pcall(UnitName, "target")
+		if okN and type(tn) == "string" then targetName = tn end
+		local count, ids = unitAuras("target", B.AURAS_TARGET)
+		vals.targetAuraCount = count
+		for i = 1, B.AURAS_TARGET do vals["targetAura" .. i] = ids[i] or 0 end
+	else
+		vals.targetHealth = 0
+		vals.targetHealthMax = 0
+		vals.targetIsEnemy = 0
+		vals.targetAuraCount = 0
+		for i = 1, B.AURAS_TARGET do vals["targetAura" .. i] = 0 end
+	end
+	do
+		local tmp = {}
+		packName(targetName, tmp, 1)
+		for i = 1, B.NAME_CHANNELS do vals["targetName" .. i] = tmp[i] end
+	end
+
+	-- nameplates -----------------------------------------------------------
+	local plates = nameplates()
+	local total, attackable, close = 0, 0, 0
+	local textNames = {}
+	if targetName ~= "" then textNames[#textNames + 1] = targetName end
+	for i = 1, B.NP do
+		local p = plates[i]
+		if p then
+			local unit = p.unit
+			total = total + 1
+			attackable = attackable + p.isEnemy
+			local okR, inRange = pcall(C_Spell.IsSpellInRange, SS.Spells.Slam, unit)
+			local r = (okR and inRange == true) and 1 or 0
+			if p.isEnemy == 1 and r == 1 then close = close + 1 end
+			vals["np" .. i .. "_health"] = num(UnitHealth(unit))
+			vals["np" .. i .. "_healthMax"] = num(UnitHealthMax(unit))
+			vals["np" .. i .. "_inRange"] = r
+			vals["np" .. i .. "_isEnemy"] = p.isEnemy
+			local count, ids = unitAuras(unit, B.AURAS_NP)
+			vals["np" .. i .. "_auraCount"] = count
+			vals["np" .. i .. "_aura1"] = ids[1] or 0
+			vals["np" .. i .. "_aura2"] = ids[2] or 0
+			local okN, n = pcall(UnitName, unit)
+			if okN and type(n) == "string" then
+				local tmp = {}
+				packName(n, tmp, 1)
+				for j = 1, B.NAME_CHANNELS do vals["np" .. i .. "_name" .. j] = tmp[j] end
+				if p.isEnemy == 1 then textNames[#textNames + 1] = n end
+			end
+		else
+			vals["np" .. i .. "_health"] = 0
+			vals["np" .. i .. "_healthMax"] = 0
+			vals["np" .. i .. "_inRange"] = 0
+			vals["np" .. i .. "_isEnemy"] = 0
+			vals["np" .. i .. "_auraCount"] = 0
+			vals["np" .. i .. "_aura1"] = 0
+			vals["np" .. i .. "_aura2"] = 0
+			for j = 1, B.NAME_CHANNELS do vals["np" .. i .. "_name" .. j] = 0 end
+		end
+	end
+	vals.nameplateCount = total
+	vals.enemyCount = attackable
+	vals.petCount = close
+
+	-- player auras ---------------------------------------------------------
+	local pcount, pids = unitAuras("player", B.AURAS_PLAYER)
+	vals.playerAuraCount = pcount
+	for i = 1, B.AURAS_PLAYER do vals["playerAura" .. i] = pids[i] or 0 end
+
+	self.values = vals
+
+	for i, name in ipairs(self.Channels) do
+		local bar = bars[name]
+		local v = vals[name]
+		if bar and v ~= nil then
+			pcall(bar.SetValue, bar, v)
+		end
+	end
+
+	if self.text then
+		pcall(self.text.SetText, self.text, "SS2|" .. table.concat(textNames, "|"))
+	end
+end

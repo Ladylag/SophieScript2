@@ -1,0 +1,7 @@
+bw.exe : Error parsing the encoded request data.
+At C:\Users\ladyl\bin\bw\bw.ps1:32 char:8
++ $out = & $exe @args 2>&1
++        ~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error parsing the encoded request data.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

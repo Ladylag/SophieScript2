@@ -1,0 +1,17 @@
+{
+  "organizationId": null,
+  "folderId": null,
+  "type": 1,
+  "reprompt": 0,
+  "name": "battle.net (SophieScript dev)",
+  "notes": "Fresh Battle.net account for the SophieScript dev project (Gaming PC), created 2026-12-24. Separate from Sophie's real account (ladylowlatency@gmail.com). WoW retail: starter/free trial (no subscription purchased). BattleTag chosen: SophieScript. Signup: Sophie Zoe Smith, DOB 1987-10-16, US. Signup email alias: ladylowlatency+wow@gmail.com",
+  "favorite": false,
+  "login": {
+    "fido2Credentials": [],
+    "uris": [{"uri": "https://us.battle.net/"}],
+    "username": "ladylowlatency+wow@gmail.com",
+    "password": "*#gQl6t3jyVF+v3$mi%2",
+    "totp": null
+  },
+  "collectionIds": null
+}

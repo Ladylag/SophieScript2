@@ -1,0 +1,212 @@
+-- SophieScript2 / Core.lua
+-- Loaded first: creates the addon table, the event frame, the 0.1 s tick,
+-- cast tracking, saved variables and the /ss slash commands.
+
+local SS = {}
+_G.SophieScript2 = SS
+SS.version = "0.1.0"
+SS.enabled = true
+SS.CastTimes = {}
+SS.debug = false
+SS.log = {}
+
+local function log(msg)
+	if SS.debug then
+		local line = string.format("%.2f %s", GetTime(), tostring(msg))
+		SS.log[#SS.log + 1] = line
+		if #SS.log > 200 then table.remove(SS.log, 1) end
+		DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00SS2|r " .. tostring(msg))
+	end
+end
+SS.log = SS.log
+SS.Log = log
+
+local function msg(text)
+	DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00SophieScript2|r " .. tostring(text))
+end
+SS.Msg = msg
+
+-- ── Tick ─────────────────────────────────────────────────────────────────
+local TICK = 0.1
+local acc = 0
+
+local function OnUpdate(self, elapsed)
+	acc = acc + elapsed
+	if acc < TICK then return end
+	acc = 0
+	if SS.Beacon then SS.Beacon:Update() end
+	if not SS.enabled or not SS.Bridge or not SS.Bridge.frame then return end
+	local idx = SS.EvaluateTriggers()
+	SS.Bridge:SetIndex(idx)
+end
+
+-- ── Events ───────────────────────────────────────────────────────────────
+local f = CreateFrame("Frame")
+f:RegisterEvent("ADDON_LOADED")
+f:RegisterEvent("PLAYER_LOGIN")
+f:RegisterEvent("PLAYER_REGEN_ENABLED")
+f:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+f:SetScript("OnUpdate", OnUpdate)
+
+f:SetScript("OnEvent", function(self, event, ...)
+	if event == "ADDON_LOADED" then
+		local name = ...
+		if name == "SophieScript2" then
+			SS.db = SophieScript2DB or {}
+			SophieScript2DB = SS.db
+			SS.db.enabled = SS.db.enabled ~= false
+			SS.enabled = SS.db.enabled
+		end
+	elseif event == "PLAYER_LOGIN" then
+		SS.Bridge:Init()
+		if SS.Beacon then SS.Beacon:Init() end
+		if not InCombatLockdown() then SS.Bridge:BindAll() end
+		msg(string.format("v%s loaded. /ss for commands.", SS.version))
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		-- Rebinding only works out of combat; refresh after every fight.
+		SS.Bridge:BindAll()
+	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+		local unit, castGUID, spellID = ...
+		if unit == "player" and spellID and not (issecretvalue and issecretvalue(spellID)) then
+			SS.CastTimes[spellID] = GetTime()
+			log("cast " .. tostring(C_Spell.GetSpellName(spellID)) .. " (" .. tostring(spellID) .. ")")
+		end
+	end
+end)
+
+-- ── Slash commands ───────────────────────────────────────────────────────
+local function statusReport()
+	msg("enabled=" .. tostring(SS.enabled) .. "  trigger=" .. tostring(SS.Bridge.index)
+		.. "  bound=" .. tostring(SS.Bridge.boundCount or 0)
+		.. "  inCombat=" .. tostring(InCombatLockdown()))
+end
+
+local function checkReport()
+	msg("── trigger check ──")
+	for i, trig in ipairs(SS.Triggers) do
+		local ok, res = pcall(trig.Cond)
+		local key = SS.Bridge.Keys[i]
+		local action = key and select(2, pcall(GetBindingAction, key)) or "?"
+		msg(string.format("%2d %-20s %-5s key=%-9s bind=%s", i, trig.Name,
+			(ok and res) and "ON" or (ok and "off" or "ERR"), tostring(key), tostring(action)))
+	end
+	statusReport()
+end
+
+local function dumpReport()
+	msg("── spellbook ──")
+	local lines = {}
+	local ok, numLines = pcall(C_SpellBook.GetNumSpellBookSkillLines)
+	if ok and numLines then
+		for li = 1, numLines do
+			local okL, info = pcall(C_SpellBook.GetSpellBookSkillLineInfo, li)
+			if okL and info and not info.shouldHide then
+				for j = 0, (info.numSpellBookItems or 0) - 1 do
+					local slot = (info.itemIndexOffset or 0) + j + 1
+					local okI, item = pcall(C_SpellBook.GetSpellBookItemInfo, slot, Enum.SpellBookSpellBank.Player)
+					if okI and item and item.spellID then
+						lines[#lines + 1] = string.format("%s|%s|%d%s", tostring(item.name), tostring(item.subName or ""), item.spellID, item.isPassive and "|P" or "")
+					end
+				end
+			end
+		end
+	end
+	msg("  (" .. #lines .. " items)")
+	for _, l in ipairs(lines) do msg("  " .. l) end
+
+	msg("── our spell IDs ──")
+	local keys = {}
+	for k in pairs(SS.Spells) do keys[#keys + 1] = k end
+	table.sort(keys)
+	for _, k in ipairs(keys) do
+		local id = SS.Spells[k]
+		local known = SS.C.Known(id)
+		local usable = SS.C.Usable(id)
+		local r = select(2, pcall(C_Spell.IsSpellInRange, id, "target"))
+		msg(string.format("%-18s %6d K=%s U=%s R=%s %s", k, id, known and "Y" or "-", usable and "Y" or "-", tostring(r), tostring(C_Spell.GetSpellName(id))))
+	end
+	msg("── our buff IDs (aura present?) ──")
+	local bkeys = {}
+	for k in pairs(SS.Buffs) do bkeys[#bkeys + 1] = k end
+	table.sort(bkeys)
+	for _, k in ipairs(bkeys) do
+		local id = SS.Buffs[k]
+		msg(string.format("%-18s %6d aura=%s", k, id, tostring(C_UnitAuras.GetPlayerAuraBySpellID(id) ~= nil)))
+	end
+end
+
+local function testReport()
+	msg("── secret-value probe (inCombat=" .. tostring(InCombatLockdown()) .. ") ──")
+	local function probe(label, fn, ...)
+		local ok, a = pcall(fn, ...)
+		if not ok then
+			msg(string.format("%-34s ERROR %s", label, tostring(a)))
+		else
+			local sec = (issecretvalue and issecretvalue(a)) and "SECRET" or "plain"
+			msg(string.format("%-34s %-7s %s", label, sec, tostring(a)))
+		end
+	end
+	probe("UnitHealth('player')", UnitHealth, "player")
+	probe("UnitHealthMax('player')", UnitHealthMax, "player")
+	probe("UnitPower('player')", UnitPower, "player")
+	probe("UnitHealthPercent('player')", UnitHealthPercent, "player", true, CurveConstants and CurveConstants.ScaleTo100)
+	probe("UnitPowerPercent('player')", UnitPowerPercent, "player", Enum.PowerType.Rage, true, CurveConstants and CurveConstants.ScaleTo100)
+	probe("C_Spell.IsSpellUsable(ShieldSlam)", C_Spell.IsSpellUsable, SS.Spells.ShieldSlam)
+	probe("C_Spell.IsSpellInRange(ShieldSlam)", C_Spell.IsSpellInRange, SS.Spells.ShieldSlam, "target")
+	probe("C_UnitAuras.GetPlayerAuraBySpellID", C_UnitAuras.GetPlayerAuraBySpellID, SS.Spells.BattleShout)
+	probe("UnitCastingInfo('target')", UnitCastingInfo, "target")
+	probe("UnitIsUnit('player','target')", UnitIsUnit, "player", "target")
+	probe("UnitAffectingCombat('player')", UnitAffectingCombat, "player")
+	probe("UnitCanAttack('player','target')", UnitCanAttack, "player", "target")
+end
+
+-- 12.x: the chat edit box looks commands up in hash_SlashCmdList, which is
+-- only rebuilt from SlashCmdList's untainted portion. Register in both.
+function SS.HandleSlash(input)
+	local cmd, rest = (input or ""):match("^%s*(%S*)%s*(.-)%s*$")
+	cmd = (cmd or ""):lower()
+	if cmd == "" or cmd == "status" then
+		statusReport()
+	elseif cmd == "on" then
+		SS.enabled = true; SS.db.enabled = true; msg("enabled")
+	elseif cmd == "off" then
+		SS.enabled = false; SS.db.enabled = false; SS.Bridge:SetIndex(0); msg("disabled")
+	elseif cmd == "bind" then
+		local ok, bound, failed = SS.Bridge:BindAll()
+		msg("bind: " .. tostring(bound) .. " ok, failed=" .. table.concat(failed or {}, ","))
+	elseif cmd == "check" then
+		checkReport()
+	elseif cmd == "dump" then
+		dumpReport()
+	elseif cmd == "test" then
+		testReport()
+	elseif cmd == "debug" then
+		SS.debug = not SS.debug
+		msg("debug=" .. tostring(SS.debug))
+		if SS.debug then for _, l in ipairs(SS.log) do DEFAULT_CHAT_FRAME:AddMessage("  " .. l) end end
+	elseif cmd == "beacon" then
+		if SS.Beacon then
+			SS.Beacon:Update()
+			local keys = {}
+			for k in pairs(SS.Beacon.values) do keys[#keys + 1] = k end
+			table.sort(keys)
+			for _, k in ipairs(keys) do msg("  " .. k .. " = " .. tostring(SS.Beacon.values[k])) end
+		end
+	elseif cmd == "bindings" then
+		for _, l in ipairs(SS.Bridge:BindingReport()) do msg(l) end
+	else
+		msg("commands: status | on | off | bind | check | dump | test | debug | bindings")
+	end
+end
+
+local function slashDispatch(input)
+	SS.HandleSlash(input)
+end
+
+SLASH_SOPHIESCRIPT2_1 = "/ss"
+SLASH_SOPHIESCRIPT2_2 = "/sophiescript2"
+SlashCmdList["SOPHIESCRIPT2"] = slashDispatch
+if hash_SlashCmdList then
+	hash_SlashCmdList["/SS"] = slashDispatch
+	hash_SlashCmdList["/SOPHIESCRIPT2"] = slashDispatch
+end
