@@ -10,7 +10,9 @@ StatusBar "beacon" (see `../DESIGN.md`).
 ## Run
 
 On the Gaming PC, double-click `Start SophieScript2.cmd` (or the Desktop /
-Startup shortcut made by `install.cmd`). From a terminal:
+Startup shortcut made by `install.cmd`). Clicking it **restarts** the reader:
+`launch.py` stops any other reader process first, so there is only ever one
+instance. From a terminal:
 
 ```
 python ss2reader.py            # run the rotation until Ctrl+C
@@ -44,6 +46,12 @@ copies changed files: `SophieScript2/*` into the WoW AddOns folder and
 in game. Env overrides: `SS2_WOW` (the `_retail_` folder), `SS2_REPO`,
 `SS2_BRANCH`.
 
+**Live update:** if the update changed anything, the reader restarts itself
+(`os.execv`) so the new code runs immediately, and while running it checks for
+new code every 60 s and restarts into it the same way. Nothing to do on the
+PC after a `ci.py --push` on VRQUEEN — only the addon half still needs
+`/reload` in game.
+
 ## Status / live monitoring
 
 `monitor.py` writes `status.json` and `reader.log` in this folder every
@@ -71,7 +79,8 @@ forces a re-read and prints the report, `/ss bindings` just prints it.
 * `wowmem.py` — minimal ReadProcessMemory / region walker.
 * `monitor.py` — status.json / reader.log / HTTP push.
 * `update.py` — GitHub self-update.
-* `Start SophieScript2.cmd` — launcher (finds Python, runs the reader, pauses).
+* `launch.py` — single-instance launcher: stops any other reader, runs ss2reader.
+* `Start SophieScript2.cmd` — launcher (finds Python, runs launch.py, pauses).
 * `install.cmd` — one-time Desktop + Startup shortcut.
 * `holdkey.py` — test helper: hold a movement key for N seconds.
 * `beacon_cache.json` — generated cache of channel addresses (per WoW pid).

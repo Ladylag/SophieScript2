@@ -529,6 +529,17 @@ def snapshot(state, chosen, presses, last_press):
     }
 
 
+UPDATE_CHECK_SECS = 60      # how often a running reader looks for new code
+
+
+def restart_self(args):
+    """Re-exec this script so freshly downloaded code takes effect at once."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ss2reader.py")
+    print("restarting with the new code ...")
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable, script] + list(args))
+
+
 def main():
     args = sys.argv[1:]
     dry = "--dry" in args
@@ -542,6 +553,10 @@ def main():
             import update as upd
             n = upd.update(verbose=True)
             upd_msg = f"update: {n} file(s) changed"
+            if n and n > 0 and not once:
+                # the new files are on disk but this process is still the old
+                # code: restart now so the update applies immediately
+                restart_self(args)
         except Exception as e:
             upd_msg = f"update skipped: {e!r}"
             print("update skipped:", e)
@@ -584,6 +599,7 @@ def main():
     presses = 0
     misses = 0
     last_state_key = None
+    last_update_check = time.time()
     deadline = None
     if "--time" in args:
         deadline = time.time() + float(args[args.index("--time") + 1])
@@ -640,6 +656,18 @@ def main():
                             f"target={snap['target']['name']!r} enemies={snap['enemyCount']} "
                             f"hp={snap['hp']}/{snap['hpMax']} rage={snap['rage']} "
                             f"mask={snap['mask']} -> {name or '-'}")
+            # look for new code now and then; restart into it if it changed
+            if do_update and now - last_update_check >= UPDATE_CHECK_SECS:
+                last_update_check = now
+                try:
+                    import update as upd
+                    n = upd.update(verbose=False)
+                    if n and n > 0:
+                        mon.log(f"auto-update: {n} file(s) changed; restarting")
+                        print(f"auto-update: {n} file(s) changed; restarting")
+                        restart_self(args)
+                except Exception as e:
+                    mon.log(f"auto-update error: {e!r}")
             misses = 0
             time.sleep(0.05)
         except KeyboardInterrupt:
