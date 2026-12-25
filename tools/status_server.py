@@ -94,7 +94,9 @@ class H(BaseHTTPRequestHandler):
         try:
             with open(LOGFILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(data) + "\n")
-            if os.path.getsize(LOGFILE) > 4_000_000:
+            # trim in one go: the kept tail (5000 rows) is already ~7 MB, so a
+            # 4 MB threshold made this rewrite the whole file on every POST
+            if os.path.getsize(LOGFILE) > 16_000_000:
                 with open(LOGFILE, "r", encoding="utf-8") as f:
                     tail = f.readlines()[-5000:]
                 with open(LOGFILE, "w", encoding="utf-8") as f:
