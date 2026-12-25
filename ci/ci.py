@@ -99,6 +99,17 @@ def check_lua():
     return rc == 0
 
 
+def check_channels():
+    """The addon's beacon channel list must equal the reader's CHANNELS."""
+    cmd = [UV, "run", "--with", "lupa", "python", os.path.join(TOOLS, "channelcheck.py")]
+    rc, out = run(cmd)
+    for line in out.splitlines():
+        log("channels", line.strip())
+    if rc != 0:
+        fail("channels", "addon/reader beacon channel mismatch")
+    return rc == 0
+
+
 def check_py():
     import py_compile
     ok = True
@@ -203,6 +214,7 @@ def main():
         log("build", f"WoW {ver} -> Interface {interface} "
                      f"({'toc updated' if changed else 'toc already current'})")
     check_lua()
+    check_channels()
     check_py()
     if wow_running():
         beacon_selftest()

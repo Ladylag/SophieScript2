@@ -60,7 +60,7 @@ Instead the **addon** hands the numbers over through the UI:
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (176 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (308 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -82,10 +82,27 @@ Instead the **addon** hands the numbers over through the UI:
 | 101-105 | np{i}_isEnemy | nameplate i attackable |
 | 106-114 | playerAuraCount, playerAura1..8 | aura spell IDs on the player |
 | 115 | enabled | 1 = rotation ON, 0 = OFF (the backtick toggle) |
-| 116-135 | key1..key20 | numeric key code the reader should press for trigger i (0 = none read) |
-| 136 | cdNow | GetTime() at the moment the cooldowns were read |
-| 137-156 | cdStart1..cdStart20 | C_Spell.GetSpellCooldown(spell).startTime per trigger |
-| 157-176 | cdDur1..cdDur20 | C_Spell.GetSpellCooldown(spell).duration per trigger |
+| 116-139 | key1..key24 | numeric key code the reader should press for entry i (0 = none read) |
+| 140 | cdNow | GetTime() at the moment the cooldowns were read |
+| 141-164 | cdStart1..cdStart24 | C_Spell.GetSpellCooldown / C_Item.GetItemCooldown startTime per entry |
+| 165-188 | cdDur1..cdDur24 | ... duration per entry |
+| 189-212 | hpBelow1..hpBelow24 | reader-side condition: player hp% < N (0 = none) |
+| 213-236 | hpAbove1..hpAbove24 | reader-side condition: player hp% > N (0 = none) |
+| 237-260 | rageAtLeast1..rageAtLeast24 | reader-side condition: rage >= N (0 = none) |
+| 261-284 | rageBelow1..rageBelow24 | reader-side condition: rage < N (0 = none) |
+| 285-308 | spell1..spell24 | spell ID of entry i (0 for items / plain key entries); names the entry in the reader log |
+
+24 entries is the cap: the addon evaluates the plain conditions into a
+float32-safe 24-bit `mask` and the reader checks bit i-1, so a rotation can
+never be longer than 24. Entries past the end of the active rotation read 0.
+
+The reader finds the magic floats by scanning memory for the 3-byte float32
+suffix of the magic value. That suffix is shared by 192 consecutive channels
+(0x4ceb7940..0x4ceb79ff) and rolls over for channels 193+, so `ss2reader.py`
+builds one suffix per run (`MAGIC_SUFFIXES`) and searches for all of them in
+one pass. (Found 2026-12-25: with only the first suffix, channels 193-308 were
+never located.) Chunk reads never cross a region end either (reading 8 bytes
+past the region failed the whole read and lost every channel in that chunk).
 
 `C_Spell.IsSpellUsable` ignores cooldowns (it stays true while a spell is on
 cooldown) and in combat the cooldown numbers are secret, so the addon publishes
@@ -96,19 +113,26 @@ highest-priority spell forever.
 ### Reading the player's real key bindings
 
 The addon does not impose keys: `Bridge.lua` reads what the player actually
-presses for each trigger spell and publishes a numeric **key code** on channel
-`key<i>`.
+presses for each rotation entry (spell, item, macro or plain key) and publishes
+a numeric **key code** on channel `key<i>`.
 
-* `Br:FindKey(spellID)` looks first at the action bars (and pet/stance bars):
-  it walks the button frames (`ActionButton1..12`, `MultiBar*Button*`,
-  `StanceButton*`, `PetActionButton*`), reads `frame.action` (the action slot),
-  compares `GetActionInfo(slot)` with the spell (or `GetMacroSpell` for a
-  macro whose first spell is it), and then takes `GetBindingKey("<BAR>BUTTON<n>")`.
-  The first one that maps to a key the reader can press wins.
-* Otherwise it falls back to a direct `GetBindingKey("SPELL <name>")` binding
-  (Key Bindings -> Other).
-* If neither exists, `ReadBindings(true)` binds a free F-key to
-  `SPELL <name>` as a last resort (out of combat only) and marks it `auto`.
+* `Br:FindKey(trig)` looks first at the action bars (and pet/stance bars):
+  `Br:ScanActionBars` walks the button frames (`ActionButton1..12`,
+  `MultiBar*Button*`, `StanceButton*`, `PetActionButton*`), reads `frame.action`
+  (the action slot), and `Br:SlotMatches` compares `GetActionInfo(slot)` with the
+  entry: spell ID, item ID (including the `item:ID` string form) or macro name.
+  The first matching button whose `GetBindingKey("<BAR>BUTTON<n>")` gives a key
+  the reader can press wins (`src = "bar"`).
+* Otherwise it falls back to a direct binding of `Br:BindingString(trig)`:
+  `SPELL <name>`, `ITEM <name>` or `MACRO <name>` (Key Bindings -> Other).
+* If neither exists, `ReadBindings(true)` binds a free key out of combat
+  (`SaveBindings(2)`) and marks it `auto`. The pool `Br.AUTO_KEYS` is F1-F12,
+  SHIFT/ALT/CTRL-F1-F12, SHIFT-1..9, ALT-1..9, and `Br:FreeKey` only takes a key
+  whose `GetBindingAction(k)` is empty and that is not in `Br.RESERVED`
+  (movement keys W A S D Q E R F Z X C V, N for talents, M, P, B, T, Y, H, J,
+  K, L, O, I, U, G, TAB, SPACE, backtick). Nothing already bound is overwritten.
+* A rotation entry can also be a plain **key** entry (e.g. Tab = Acquire
+  Target): the key is fixed on the entry instead of being looked up.
 * Key code = base * 8 + mods (mods 1 SHIFT, 2 CTRL, 4 ALT). The base table is
   shared: `Br.KeyIds` in Bridge.lua and `KEY_NAMES` / `SCAN` in ss2reader.py
   (digits, `-`, `=`, F1-F12, A-Z, punctuation, SPACE, TAB). A key outside the
@@ -122,25 +146,61 @@ Nameplates are sorted attackable-first, so `np1..npN` are the enemies.
 
 ### Division of labour
 
-* **Addon** (`SophieScript2`): knows the rotation (20 triggers, priority
-  order), evaluates every *plain* condition (usable / in range / aura /
-  in-combat), and publishes the results as the `mask` bit (bit i-1 = trigger i
-  passes), plus all the raw numbers, names and aura IDs.
+* **Addon** (`SophieScript2`): holds the rotation data (`Rotation.lua`: named
+  rotations, each an ordered list of up to 24 entries of kind spell / item /
+  macro / key, every entry carrying an `enabled` flag and a list of conditions).
+  It evaluates every *plain* condition (usable / in range / aura / in-combat /
+  enemy count) and publishes the results as the `mask` bit (bit i-1 = entry i
+  passes), plus all the raw numbers, names, aura IDs, per-entry key code,
+  cooldown start/duration, spell ID and the reader-side thresholds.
 * **Reader** (`SophieScript2Reader/ss2reader.py`): reads the beacon, applies
-  the *secret-number* thresholds the addon cannot (`hp% < 70` for Impending
-  Victory, `enemyCount >= 2` for Shockwave, `>= 1` for Thunder Clap/Revenge),
-  picks the first matching trigger in the same priority order, and presses its
-  bound key.
+  the *secret-number* thresholds the addon cannot (`hpBelow` / `hpAbove` /
+  `rageAtLeast` / `rageBelow` published per entry), skips entries still on
+  cooldown (`cdStart + cdDur - cdNow > 0.2`), picks the first matching entry in
+  priority order, and presses its bound key.
 
-### Rotation (Protection Warrior, priority order)
+### Conditions
 
-1 Shield Block, 2 Ignore Pain, 3 Shield Slam, 4 Thunder Clap, 5 Revenge,
-6 Execute, 7 Slam, 8 Pummel, 9 Thunderous Roar, 10 Ravager, 11 Avatar,
-12 Demoralizing Shout, 13 Shockwave, 14 Storm Bolt, 15 Impending Victory,
-16 Charge, 17 Taunt, 18 Battle Shout, 19 Defensive Stance, 20 Acquire Target.
+`R.CONDS` in `Rotation.lua` is the catalogue the editor offers:
 
-Keys: F1..F12 for 1-12, SHIFT-F1..SHIFT-F8 for 13-20 (set by the addon's
-Bridge.lua with `SetBinding("SPELL <name>")` + `SaveBindings(2)`).
+| kind | evaluated by | fields |
+|---|---|---|
+| inCombat, outOfCombat, hasTarget, noTarget, targetEnemy, usable, inRange | addon | - |
+| auraPlayer / noAuraPlayer / auraTarget / noAuraTarget | addon | spell ID |
+| enemiesMin | addon | N (attackable nameplates) |
+| castRecently | addon | seconds |
+| hpBelow, hpAbove, rageAtLeast, rageBelow | **reader** | N (hp %, rage) |
+
+All conditions on an entry must be true (AND). `R.ReaderParams(entry)` folds the
+reader-side conditions into the four beacon channels per entry (strictest
+wins), and the addon-side ones are evaluated in `R.EvalEntry`.
+
+### Rotation editor
+
+`/ss editor` (or `/ss ui`) opens the Rotation Editor window (`Editor.lua`,
+Escape-closable, position saved in `SS.db.editorPos`):
+
+* Left: the entry list. Each row shows a drag handle, an enable checkbox, the
+  spell/item icon, the name and a sub-line `[key] source  conditions`; up/down
+  buttons move a row; drag a row to reorder it; right-click for
+  Copy (with conditions) / Paste below / Duplicate / Delete; drop a spell, item
+  or macro from the action bars, spellbook, bags or macro window onto the list
+  to add it.
+* Right: the selected entry - icon, name, key + source with a "Re-scan keys"
+  button, Enabled checkbox, the conditions (numeric or spell edit box, `x` to
+  delete), "Add condition..." popup, Copy / Paste below / Delete.
+* Toolbar: the Rotation dropdown (list of saved rotations, New rotation...,
+  Duplicate current, Rename current..., Delete current) and the "Rotation on"
+  checkbox (same as the backtick toggle).
+* Footer: what the reader would press next, and a hint line.
+
+Data lives in `SS.db.rotations` (a list of `{name = ..., entries = {...}}`) and
+`SS.db.activeRotation`; `R.InitDB()` migrates an old single-rotation save by
+seeding "Prot Warrior" from `R.DefaultEntries()`. The default rotation is the
+old 20-entry prot list (Shield Block, Ignore Pain, Shield Slam, Thunder Clap,
+Revenge, Execute, Slam, Pummel, Thunderous Roar, Ravager, Avatar, Demoralizing
+Shout, Shockwave, Storm Bolt, Impending Victory, Charge, Taunt, Battle Shout,
+Defensive Stance, Acquire Target).
 
 ## Verified end-to-end (VRQUEEN, 2026-12-24)
 
@@ -179,7 +239,9 @@ reader press nothing while the mask stayed non-zero; a backtick ON resumed.
   keys. When off it reads "reader idle (rotation off)". Hidden/shown with
   `/ss panel`, the `SS2_PANEL` binding, or `/ss toggle` / `/ss on` / `/ss off`.
 * Slash commands: `/ss` (help), `/ss on`, `/ss off`, `/ss toggle`, `/ss panel`,
-  `/ss check` (binding report), `/ss keys` (re-bind).
+  `/ss check` (binding report), `/ss keys` (re-bind), `/ss editor` (rotation
+  editor), `/ss rotations` (list saved rotations), `/ss rotation <name|index>`
+  (switch the active rotation).
 
 ## Deployment without Melanie (GitHub self-update)
 
@@ -265,8 +327,9 @@ The reader can be watched from VRQUEEN while Sophie plays:
 1. Reads `.build.info` â†’ `Version` (currently `12.1.7.71586`) â†’ interface
    number `120107`, rewrites `## Interface:` in `SophieScript2.toc`.
 2. Lua syntax check of every addon file (lupa), Python syntax check.
-3. Live self-test when Wow.exe is running: locate all 115 beacon channels,
-   require `calibrate == 777`.
+3. Live self-test when Wow.exe is running: locate all 308 beacon channels,
+   require `calibrate == 777`. `tools/channelcheck.py` (lupa) also compares
+   the addon's `Beacon.Channels` with the reader's `CHANNELS` name by name.
 4. Deploys the addon to the local `_retail_\Interface\AddOns` (robocopy).
 5. `--deploy-pc` copies the addon + reader to the Gaming PC (192.168.50.89,
    Sophie's play machine) when it is reachable. SMB is closed on that PC, so
@@ -292,7 +355,7 @@ PATH runs the pyenv shim). The reader needs only the standard library.
 * Addon name `SophieScript2`; global table `SophieScript2`; `/ss` commands.
 * Keybinds F1..F12 / SHIFT-F1..SHIFT-F8 as listed above.
 * AutoHotkey dropped as a product (kept only as an old test harness).
-* Beacon: `MAGIC = 123456000`, `STEP = 8`, 135 channels (115 + key1..key20),
+* Beacon: `MAGIC = 123456000`, `STEP = 8`, 308 channels (see the layout table),
   calibrate = 777.
 * Toggle key: backtick. Sent to WoW as VK_OEM_3 works; a SendInput scancode
   0x29 alone did not trigger the binding in testing (the reader's F-key
@@ -303,9 +366,10 @@ PATH runs the pyenv shim). The reader needs only the standard library.
 * Repo `Ladylag/SophieScript2` is public so the Gaming PC can self-update.
 * Reader scans one pass with the 3-byte float suffix; caches addresses in
   `SophieScript2Reader/beacon_cache.json` keyed by WoW pid.
-* Thresholds applied reader-side: Impending Victory hp < 70%; Shockwave
-  enemyCount >= 2; Thunder Clap / Revenge enemyCount >= 1; Acquire Target
-  only when targetExists == 0 and at most every 1.5 s.
+* Thresholds applied reader-side come from the entry's conditions (hpBelow /
+  hpAbove / rageAtLeast / rageBelow); the default rotation sets Impending
+  Victory hp < 70%. Acquire Target (key entry, Tab) is pressed only when
+  targetExists == 0 and at most every 1.5 s.
 * Press rate: at most one key per 0.12 s, 30-80 ms random delay before
   SendInput, only while Wow.exe is the foreground window.
 * `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is

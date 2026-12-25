@@ -73,16 +73,27 @@ names[#names + 1] = "playerAuraCount"
 for i = 1, B.AURAS_PLAYER do names[#names + 1] = "playerAura" .. i end
 -- rotation on/off (backtick binding); the reader only presses keys when 1
 names[#names + 1] = "enabled"
--- the key code the reader should press for each trigger (see Bridge.lua)
-B.KEY_CHANNELS = #SS.Triggers
-for i = 1, B.KEY_CHANNELS do names[#names + 1] = "key" .. i end
--- cooldown per trigger: startTime and duration from C_Spell.GetSpellCooldown
--- (both are secret in combat, so the reader decides when a spell is still on
--- cooldown: remaining = cdStart + cdDur - cdNow).  cdNow is GetTime().
+-- the per-entry channels below cover the active rotation's entries 1..N,
+-- where N = Rotation.MAX (24).  Entries past the end of the rotation read 0.
+B.MAX = (SS.Rotation and SS.Rotation.MAX) or 24
+-- the key code the reader should press for each entry (see Bridge.lua)
+for i = 1, B.MAX do names[#names + 1] = "key" .. i end
+-- cooldown per entry: startTime and duration from C_Spell.GetSpellCooldown /
+-- C_Item.GetItemCooldown (both are secret in combat, so the reader decides
+-- when an entry is still on cooldown: remaining = cdStart + cdDur - cdNow).
+-- cdNow is GetTime().
 names[#names + 1] = "cdNow"
-B.CD_CHANNELS = #SS.Triggers
-for i = 1, B.CD_CHANNELS do names[#names + 1] = "cdStart" .. i end
-for i = 1, B.CD_CHANNELS do names[#names + 1] = "cdDur" .. i end
+for i = 1, B.MAX do names[#names + 1] = "cdStart" .. i end
+for i = 1, B.MAX do names[#names + 1] = "cdDur" .. i end
+-- reader-side conditions per entry (the addon cannot see health/rage in
+-- combat): 0 = no such condition, else the threshold.
+for i = 1, B.MAX do names[#names + 1] = "hpBelow" .. i end
+for i = 1, B.MAX do names[#names + 1] = "hpAbove" .. i end
+for i = 1, B.MAX do names[#names + 1] = "rageAtLeast" .. i end
+for i = 1, B.MAX do names[#names + 1] = "rageBelow" .. i end
+-- the spell ID of each entry (0 for items and plain key entries); the
+-- reader uses it to name the entry in its log / status page
+for i = 1, B.MAX do names[#names + 1] = "spell" .. i end
 
 B.Channels = names
 
@@ -284,21 +295,26 @@ function B:Update()
 
 	vals.enabled = SS.enabled and 1 or 0
 
-	-- the player's real key binding for each trigger (0 = unknown; the reader
+	-- the player's real key binding for each entry (0 = unknown; the reader
 	-- then falls back to its own F-key list)
 	local read = SS.Bridge and SS.Bridge.read
-	for i = 1, B.KEY_CHANNELS do
+	for i = 1, B.MAX do
 		local r = read and read[i]
 		vals["key" .. i] = (r and r.code) or 0
 	end
 
 	-- cooldowns (IsSpellUsable ignores them, and in combat the numbers are secret)
 	vals.cdNow = GetTime()
-	for i = 1, B.CD_CHANNELS do
+	for i = 1, B.MAX do
 		local trig = SS.Triggers[i]
 		local st, du = 0, 0
-		if trig and trig.Spell then
-			local ok, cd = pcall(C_Spell.GetSpellCooldown, trig.Spell)
+		if trig then
+			local ok, cd
+			if trig.Spell then
+				ok, cd = pcall(C_Spell.GetSpellCooldown, trig.Spell)
+			elseif trig.Item then
+				ok, cd = pcall(C_Item.GetItemCooldown, trig.Item)
+			end
 			if ok and cd then
 				if type(cd) == "table" then
 					st = num(cd.startTime) or 0
@@ -310,6 +326,18 @@ function B:Update()
 		end
 		vals["cdStart" .. i] = st
 		vals["cdDur" .. i] = du
+	end
+
+	-- reader-side conditions + spell ID per entry
+	local R = SS.Rotation
+	for i = 1, B.MAX do
+		local trig = SS.Triggers[i]
+		local p = trig and trig.Entry and R and R.ReaderParams(trig.Entry) or nil
+		vals["hpBelow" .. i] = p and p.hpBelow or 0
+		vals["hpAbove" .. i] = p and p.hpAbove or 0
+		vals["rageAtLeast" .. i] = p and p.rageAtLeast or 0
+		vals["rageBelow" .. i] = p and p.rageBelow or 0
+		vals["spell" .. i] = (trig and trig.Spell) or 0
 	end
 
 	self.values = vals

@@ -100,9 +100,26 @@ Br.BARS = {
 	{ "PetActionButton", "PETACTIONBUTTON", 10 },
 }
 
--- The key the player presses for a spell that sits on an action bar (incl.
--- macros whose first spell is this one).  Returns key, binding name.
-function Br:ScanActionBars(spellID, spellName)
+-- Does action bar slot `slot` hold what trigger `trig` refers to?
+function Br:SlotMatches(slot, trig)
+	local t, id = GetActionInfo(slot)
+	if not t then return false end
+	if trig.Spell and t == "spell" and id == trig.Spell then return true end
+	if trig.Item and t == "item" then
+		local iid = id
+		if type(id) == "string" then iid = tonumber(id:match("item:(%d+)")) end
+		if iid == trig.Item then return true end
+	end
+	if trig.Macro and t == "macro" then
+		local ok, name = pcall(GetMacroInfo, id)
+		if ok and name == trig.Macro then return true end
+	end
+	return false
+end
+
+-- The key the player presses for an entry that sits on an action bar.
+-- Returns key, binding name.
+function Br:ScanActionBars(trig)
 	for _, bar in ipairs(Br.BARS) do
 		for n = 1, bar[3] do
 			local f = _G[bar[1] .. n]
@@ -111,21 +128,11 @@ function Br:ScanActionBars(spellID, spellName)
 				local slot = f.action
 				if not slot and f.GetAttribute then slot = f:GetAttribute("action") end
 				if type(slot) == "string" then slot = tonumber(slot) end
-				if slot then
-					local t, id = GetActionInfo(slot)
-					local match = false
-					if t == "spell" and id == spellID then
-						match = true
-					elseif t == "macro" and spellName then
-						local okM, ms = pcall(GetMacroSpell, id)
-						if okM and ms == spellName then match = true end
-					end
-					if match then
-						local bname = bar[2] .. n
-						local key = GetBindingKey(bname)
-						if key and self:KeyCode(key) > 0 then
-							return key, bname
-						end
+				if slot and self:SlotMatches(slot, trig) then
+					local bname = bar[2] .. n
+					local key = GetBindingKey(bname)
+					if key and self:KeyCode(key) > 0 then
+						return key, bname
 					end
 				end
 			end
@@ -134,32 +141,86 @@ function Br:ScanActionBars(spellID, spellName)
 	return nil
 end
 
--- Find the key the player uses for a spell: action bar first, then a direct
--- "SPELL <name>" binding (Key Bindings -> Other).
-function Br:FindKey(spellID)
-	local okN, name = pcall(C_Spell.GetSpellName, spellID)
-	if not okN or type(name) ~= "string" or name == "" then name = nil end
-	local ok, key, src = pcall(self.ScanActionBars, self, spellID, name)
-	if ok and key then return key, src end
-	if name then
-		local k = GetBindingKey("SPELL " .. name)
-		if k and self:KeyCode(k) > 0 then return k, "spell" end
+-- The binding name ("SPELL <name>" / "ITEM <name>" / "MACRO <name>") an
+-- entry needs, or nil when we cannot name it.
+function Br:BindingString(trig)
+	if trig.Macro then return "MACRO " .. trig.Macro end
+	local e = trig.Entry
+	if trig.Spell then
+		local name = e and e.name
+		if not name or name == "" then
+			local ok, n = pcall(C_Spell.GetSpellName, trig.Spell)
+			if ok and type(n) == "string" then name = n end
+		end
+		if name and name ~= "" then return "SPELL " .. name end
+	elseif trig.Item then
+		local name = e and e.name
+		if not name or name == "" then
+			local ok, n = pcall(C_Item.GetItemNameByID, trig.Item)
+			if ok and type(n) == "string" then name = n end
+		end
+		if name and name ~= "" then return "ITEM " .. name end
 	end
 	return nil
 end
 
--- Read every trigger's real key binding into self.read[i] = {key, code, src}.
--- With bindMissing, triggers that have no usable binding get a free F-key
--- bound to "SPELL <name>" as a fallback (out of combat only).
+-- Find the key the player already uses for an entry: action bar first, then
+-- a direct "SPELL/ITEM/MACRO <name>" binding (Key Bindings -> Other).
+function Br:FindKey(trig)
+	local ok, key = pcall(self.ScanActionBars, self, trig)
+	if ok and key then return key, "bar" end
+	local bs = self:BindingString(trig)
+	if bs then
+		local k = GetBindingKey(bs)
+		if k and self:KeyCode(k) > 0 then
+			local s = bs:match("^(%a+)")
+			return k, (s or "bind"):lower()
+		end
+	end
+	return nil
+end
+
+-- Keys we may hand out for an entry that has no binding of its own.  Only
+-- keys that are completely unbound (GetBindingAction == "") are used, so we
+-- never overwrite anything the player relies on; RESERVED is an extra guard.
+Br.AUTO_KEYS = {}
+for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "F" .. i end
+for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-F" .. i end
+for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "ALT-F" .. i end
+for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "CTRL-F" .. i end
+for i = 1, 9 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-" .. i end
+for i = 1, 9 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "ALT-" .. i end
+
+Br.RESERVED = {}
+for _, k in ipairs({ "W", "A", "S", "D", "Q", "E", "R", "F", "Z", "X", "C", "V", "N", "M",
+	"P", "B", "T", "Y", "H", "J", "K", "L", "O", "I", "U", "G", "TAB", "SPACE", "`" }) do
+	Br.RESERVED[k] = true
+end
+
+-- First auto key that is unbound and not already used by our entries.
+function Br:FreeKey(used)
+	for _, k in ipairs(self.AUTO_KEYS) do
+		local up = k:upper()
+		if not (used and used[up]) and not self.RESERVED[up] then
+			local ok, act = pcall(GetBindingAction, k)
+			if ok and (act == nil or act == "") then return k end
+		end
+	end
+	return nil
+end
+
+-- Read every entry's key binding into self.read[i] = {key, code, src}.
+-- With bindMissing, entries that have no usable binding get a free key bound
+-- to them (out of combat only) -- never an already-bound key.
 function Br:ReadBindings(bindMissing)
 	self.read = {}
 	local missing = {}
 	for i, trig in ipairs(SS.Triggers) do
 		local key, src = nil, nil
-		if trig.Spell then
-			key, src = self:FindKey(trig.Spell)
-		elseif trig.Key then
+		if trig.Key then
 			key, src = trig.Key, "fixed"
+		else
+			key, src = self:FindKey(trig)
 		end
 		local code = key and self:KeyCode(key) or 0
 		if code > 0 then
@@ -175,23 +236,15 @@ function Br:ReadBindings(bindMissing)
 		local changed = false
 		for _, i in ipairs(missing) do
 			local trig = SS.Triggers[i]
-			local okN, name = false, nil
-			if trig.Spell then okN, name = pcall(C_Spell.GetSpellName, trig.Spell) end
-			if okN and type(name) == "string" and name ~= "" then
-				local fallback
-				for _, k in ipairs(self.Keys) do
-					if not fallback and not used[k:upper()] then
-						local okA, act = pcall(GetBindingAction, k)
-						if okA and (act == nil or act == "") then fallback = k end
-					end
-				end
-				fallback = fallback or self.Keys[i]
-				if pcall(SetBinding, fallback, "SPELL " .. name) then
+			local bs = self:BindingString(trig)
+			if bs then
+				local key = self:FreeKey(used)
+				if key and pcall(SetBinding, key, bs) then
 					changed = true
-					used[fallback:upper()] = true
-					local code = self:KeyCode(fallback)
+					used[key:upper()] = true
+					local code = self:KeyCode(key)
 					if code > 0 then
-						self.read[i] = { key = fallback, code = code, src = "auto" }
+						self.read[i] = { key = key, code = code, src = "auto" }
 					end
 				end
 			end
@@ -220,17 +273,13 @@ function Br:BindAll()
 	local bound, failed = 0, {}
 	for i, trig in ipairs(SS.Triggers) do
 		local key = self.Keys[i]
-		if trig.Spell and key then
-			local name = C_Spell.GetSpellName(trig.Spell)
-			if name and type(name) == "string" and name ~= "" then
-				local ok = pcall(SetBinding, key, "SPELL " .. name)
-				if ok then
-					bound = bound + 1
-				else
-					failed[#failed + 1] = trig.Name
-				end
+		local bs = self:BindingString(trig)
+		if bs and key then
+			local ok = pcall(SetBinding, key, bs)
+			if ok then
+				bound = bound + 1
 			else
-				failed[#failed + 1] = trig.Name .. " (no name)"
+				failed[#failed + 1] = trig.Name
 			end
 		end
 	end
@@ -249,8 +298,8 @@ function Br:BindingReport()
 			out[#out + 1] = string.format("%2d %-22s key=%-10s code=%-4d via %s",
 				i, trig.Name, r.key, r.code, tostring(r.src))
 		else
-			out[#out + 1] = string.format("%2d %-22s key=%-10s (unbound fallback %s)",
-				i, trig.Name, "-", tostring(self.Keys[i]))
+			out[#out + 1] = string.format("%2d %-22s key=%-10s (no key -- will bind one out of combat)",
+				i, trig.Name, "-")
 		end
 	end
 	return out

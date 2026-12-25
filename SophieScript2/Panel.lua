@@ -14,17 +14,21 @@ local WIDTH = 320
 local LINE_H = 14
 local MAX_LINES = 8
 
--- The secret-number checks the external reader applies on top of the plain
--- conditions (must match SophieScript2Reader/ss2reader.py):
---   Thunder Clap / Revenge  enemies >= 1
---   Shockwave               enemies >= 2
---   Impending Victory       hp < 70%   (the addon cannot see hp in combat)
-local EXTRA = {
-	["Thunder Clap"] = { enemies = 1 },
-	["Revenge"] = { enemies = 1 },
-	["Shockwave"] = { enemies = 2 },
-	["Impending Victory"] = { hpBelow = 70 },
-}
+-- The secret-number conditions (health %, rage) of an entry are applied by
+-- the external reader on top of the addon's plain conditions.  Here they are
+-- only shown as a note next to the entry.
+local function readerNote(entry)
+	if not entry then return "" end
+	local R = SS.Rotation
+	local p = R and R.ReaderParams(entry)
+	if not p then return "" end
+	local parts = {}
+	if p.hpBelow > 0 then parts[#parts + 1] = string.format("hp < %d%%", p.hpBelow) end
+	if p.hpAbove > 0 then parts[#parts + 1] = string.format("hp > %d%%", p.hpAbove) end
+	if p.rageAtLeast > 0 then parts[#parts + 1] = string.format("rage >= %d", p.rageAtLeast) end
+	if p.rageBelow > 0 then parts[#parts + 1] = string.format("rage < %d", p.rageBelow) end
+	return table.concat(parts, ", ")
+end
 
 local frame = CreateFrame("Frame", "SophieScript2Panel", UIParent, "BackdropTemplate")
 frame:SetSize(WIDTH, 120)
@@ -83,19 +87,10 @@ foot:SetJustifyH("LEFT")
 foot:SetText("` = on/off   ·   /ss panel = hide")
 
 local function secretOk(trig, enemies)
-	local e = EXTRA[trig.Name]
-	if not e then return true, "" end
-	if e.enemies then
-		if (enemies or 0) < e.enemies then
-			return false, string.format("needs %d+ enemies", e.enemies)
-		end
-		return true, ""
-	end
-	if e.hpBelow then
-		-- the addon cannot read health in combat: the reader decides
-		return nil, string.format("if hp < %d%%", e.hpBelow)
-	end
-	return true, ""
+	local note = readerNote(trig.Entry)
+	if note == "" then return true, "" end
+	-- the addon cannot read health / rage in combat: the reader decides
+	return nil, note
 end
 
 function P:Refresh()

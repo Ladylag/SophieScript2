@@ -106,3 +106,53 @@ end
 function C.CastRecently(spellID, window)
 	return C.SinceCast(spellID) < (window or 1.5)
 end
+
+-- True when `unit` has an aura with this spell ID (any index).  spellId
+-- fields of the aura tables are plain numbers (see Beacon.lua), so this is
+-- safe in combat.
+function C.AuraOnUnit(unit, spellID)
+	if not spellID or spellID == 0 then return false end
+	for i = 1, 64 do
+		local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, nil)
+		if not ok or not a then break end
+		local sid = a.spellId
+		if sid ~= nil and not isSecret(sid) and sid == spellID then return true end
+	end
+	return false
+end
+
+-- Number of attackable, living nameplates (plain: built from UnitCanAttack /
+-- UnitIsDead).  Same list the beacon publishes as enemyCount.
+function C.EnemyCount()
+	local ok, list = pcall(C_NamePlate.GetNamePlates)
+	if not ok or not list then return 0 end
+	local n = 0
+	for _, np in ipairs(list) do
+		local unit = np.namePlateUnitToken
+		if not unit then
+			local okU, u = pcall(function() return np.UnitFrame and np.UnitFrame.unit end)
+			if okU then unit = u end
+		end
+		if not unit then
+			local okN, nm = pcall(np.GetName, np)
+			if okN and type(nm) == "string" then
+				unit = "nameplate" .. (nm:match("(%d+)$") or 0)
+			end
+		end
+		if unit then
+			local okC, can = pcall(UnitCanAttack, "player", unit)
+			local okD, dead = pcall(UnitIsDead, unit)
+			if okC and can == true and not (okD and dead == true) then n = n + 1 end
+		end
+	end
+	return n
+end
+
+-- Spell range check (spellID, unit).  nil when unknown.
+function C.SpellInRange(spellID, unit)
+	if not spellID or spellID == 0 then return nil end
+	local ok, r = pcall(C_Spell.IsSpellInRange, spellID, unit or "target")
+	if not ok then return nil end
+	if isSecret(r) then return nil end
+	return r
+end

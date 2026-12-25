@@ -4,7 +4,7 @@
 
 local SS = {}
 _G.SophieScript2 = SS
-SS.version = "0.3.0"
+SS.version = "0.4.0"
 SS.enabled = true
 
 -- Bindings.xml strings (Key Bindings -> AddOns -> SophieScript2)
@@ -91,6 +91,11 @@ f:SetScript("OnEvent", function(self, event, ...)
 			SophieScript2DB = SS.db
 			SS.db.enabled = SS.db.enabled ~= false
 			SS.enabled = SS.db.enabled
+			-- rotations (entries, conditions) live in SavedVariables
+			if SS.Rotation then
+				SS.Rotation.InitDB()
+				SS.Rotation.Rebuild()
+			end
 		end
 	elseif event == "UPDATE_BINDINGS" or event == "UPDATE_MACROS" or event == "ACTIONBAR_SLOT_CHANGED" then
 		-- debounced: the 0.1 s tick re-reads the bindings once we are out of combat
@@ -98,6 +103,7 @@ f:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "PLAYER_LOGIN" then
 		SS.Bridge:Init()
 		if SS.Beacon then SS.Beacon:Init() end
+		if SS.Rotation then SS.Rotation.Rebuild() end
 		if not InCombatLockdown() then
 			SS.Bridge:ReadBindings(true)
 			-- backtick = rotation on/off.  Bindings.xml gives it as the
@@ -131,13 +137,16 @@ local function statusReport()
 end
 
 local function checkReport()
-	msg("── trigger check ──")
+	local rot = SS.Rotation and SS.Rotation.Active()
+	msg("── rotation: " .. tostring(rot and rot.name or "?") .. " ──")
 	for i, trig in ipairs(SS.Triggers) do
-		local ok, res = pcall(trig.Cond)
+		local ok, res = pcall(trig.Entry and SS.Rotation.EvalEntry or function() return false end, trig.Entry)
 		local key = SS.Bridge.KeyFor(i)
-		local action = key and select(2, pcall(GetBindingAction, key)) or "?"
-		msg(string.format("%2d %-20s %-5s key=%-9s bind=%s", i, trig.Name,
-			(ok and res) and "ON" or (ok and "off" or "ERR"), tostring(key), tostring(action)))
+		local r = SS.Bridge.read and SS.Bridge.read[i]
+		msg(string.format("%2d %-20s %-5s key=%-9s (%s)  %s", i, trig.Name,
+			(ok and res) and "ON" or (ok and "off" or "ERR"), tostring(key),
+			tostring(r and r.src or "-"),
+			trig.Entry and SS.Rotation.CondSummary(trig.Entry) or ""))
 	end
 	statusReport()
 end
@@ -224,6 +233,27 @@ function SS.HandleSlash(input)
 		SS.SetEnabled(not SS.enabled)
 	elseif cmd == "panel" then
 		if SS.TogglePanel then SS.TogglePanel() end
+	elseif cmd == "editor" or cmd == "ui" or cmd == "edit" then
+		if SS.ShowEditor then SS.ShowEditor() end
+	elseif cmd == "rotations" or cmd == "rotation" then
+		if rest and rest ~= "" then
+			local R = SS.Rotation
+			local db = SS.db
+			for i, rot in ipairs(db.rotations) do
+				if rot.name:lower() == rest:lower() or tostring(i) == rest then
+					db.active = i
+					R.Changed()
+					if SS.ShowEditor and SS.Editor then SS.Editor.Refresh() end
+					msg("active rotation: " .. rot.name)
+					return
+				end
+			end
+			msg("no rotation called '" .. rest .. "'")
+		else
+			for i, rot in ipairs(SS.db.rotations) do
+				msg(string.format("%s %d. %s (%d entries)", i == SS.db.active and "|cff40ff40>|r" or " ", i, rot.name, #rot.entries))
+			end
+		end
 	elseif cmd == "bind" or cmd == "rebind" then
 		-- re-read the player's key bindings now (also happens on UPDATE_BINDINGS)
 		SS.Bridge:ReadBindings(true)
@@ -253,7 +283,7 @@ function SS.HandleSlash(input)
 	elseif cmd == "bindings" then
 		for _, l in ipairs(SS.Bridge:BindingReport()) do msg(l) end
 	else
-		msg("commands: status | on | off | toggle | panel | bind | check | dump | test | debug | bindings | beacon")
+		msg("commands: editor | status | on | off | toggle | panel | rotation <name> | bind | check | dump | test | debug | bindings | beacon")
 	end
 end
 

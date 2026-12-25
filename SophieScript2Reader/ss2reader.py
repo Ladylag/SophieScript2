@@ -64,27 +64,46 @@ for _i in range(1, NP + 1):
 CHANNELS.append("playerAuraCount")
 CHANNELS += [f"playerAura{i}" for i in range(1, AURAS_PLAYER + 1)]
 CHANNELS.append("enabled")   # rotation on/off, toggled by the ` binding
-# the key code the reader should press for each trigger (0 = unknown: the
+# the key code the reader should press for each entry (0 = unknown: the
 # addon could not read a binding, fall back to KEYS below).  Codes are defined
-# by the shared table in the addon's Bridge.lua.
-N_TRIGGERS = 20
+# by the shared table in the addon's Bridge.lua.  The rotation itself is
+# edited in game (rotation editor), so N_TRIGGERS is the fixed capacity of a
+# rotation (Rotation.MAX in the addon).
+N_TRIGGERS = 24
 CHANNELS += [f"key{i}" for i in range(1, N_TRIGGERS + 1)]
-# cooldowns: GetTime() when read, plus startTime and duration per trigger
+# cooldowns: GetTime() when read, plus startTime and duration per entry
 # (secret in combat, so the reader computes remaining = start + dur - now)
 CHANNELS.append("cdNow")
 CHANNELS += [f"cdStart{i}" for i in range(1, N_TRIGGERS + 1)]
 CHANNELS += [f"cdDur{i}" for i in range(1, N_TRIGGERS + 1)]
+# per-entry conditions that need the secret numbers (health %, rage):
+# 0 = no such condition, else the threshold
+CHANNELS += [f"hpBelow{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"hpAbove{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"rageAtLeast{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"rageBelow{i}" for i in range(1, N_TRIGGERS + 1)]
+# spell ID of each entry (0 = item or plain key entry); used for names
+CHANNELS += [f"spell{i}" for i in range(1, N_TRIGGERS + 1)]
 
 MAGIC = 123456000
 STEP = 8
-# Every magic float (MAGIC .. MAGIC + (n-1)*8) is within 64 float32 ULPs of
-# MAGIC, so the top three bytes of the little-endian float are identical for
-# all channels; one search for that 3-byte suffix finds every channel at once.
-MAGIC_SUFFIX = struct.pack('<f', float(MAGIC))[1:4]
 
 
 def magic_for(index):
     return float(MAGIC + (index - 1) * STEP)
+
+
+# The magic floats step by 8, which is one float32 ULP at this magnitude, so
+# the top three bytes of the little-endian float are shared by a run of 192
+# consecutive channels (0x4ceb7940 .. 0x4ceb79ff).  Channels past 192 roll
+# into the next byte, so build one 3-byte suffix per run and search for all
+# of them in one pass over memory.
+MAGIC_SUFFIXES = []
+for _i in range(1, len(CHANNELS) + 1):
+    _s = struct.pack('<f', magic_for(_i))[1:4]
+    if _s not in MAGIC_SUFFIXES:
+        MAGIC_SUFFIXES.append(_s)
+MAGIC_SUFFIX = MAGIC_SUFFIXES[0]
 
 
 def decode_name(vals, prefix):
@@ -160,37 +179,37 @@ class Beacons:
 
     def _scan_bytes(self, data, base, hits_by_channel, seen):
         """Find every magic float in one read chunk and record its channel."""
-        suffix = MAGIC_SUFFIX
         nch = len(CHANNELS)
-        off = 0
-        while True:
-            i = data.find(suffix, off)
-            if i < 0:
-                break
-            off = i + 1
-            if i < 1:
-                continue
-            faddr = base + i - 1
-            if faddr & 3:
-                continue  # floats are 4-byte aligned
-            if faddr in seen:
-                continue
-            v = struct.unpack('<f', data[i - 1:i + 3])[0]
-            idx = int(round((v - MAGIC) / STEP)) + 1
-            if not (1 <= idx <= nch) or magic_for(idx) != v:
-                continue
-            name = CHANNELS[idx - 1]
-            if len(hits_by_channel[name]) >= 64:
-                continue
-            val = struct.unpack('<f', data[i + 3:i + 7])[0] \
-                if i + 7 <= len(data) else None
-            if val is None:
-                b = self.m.read(faddr + 4, 4)
-                val = struct.unpack('<f', b)[0] if b and len(b) == 4 else None
-            if val is None or val != val or not (-1.0 <= val <= 1e7):
-                continue
-            seen.add(faddr)
-            hits_by_channel[name].append((faddr, val))
+        for suffix in MAGIC_SUFFIXES:
+            off = 0
+            while True:
+                i = data.find(suffix, off)
+                if i < 0:
+                    break
+                off = i + 1
+                if i < 1:
+                    continue
+                faddr = base + i - 1
+                if faddr & 3:
+                    continue  # floats are 4-byte aligned
+                if faddr in seen:
+                    continue
+                v = struct.unpack('<f', data[i - 1:i + 3])[0]
+                idx = int(round((v - MAGIC) / STEP)) + 1
+                if not (1 <= idx <= nch) or magic_for(idx) != v:
+                    continue
+                name = CHANNELS[idx - 1]
+                if len(hits_by_channel[name]) >= 64:
+                    continue
+                val = struct.unpack('<f', data[i + 3:i + 7])[0] \
+                    if i + 7 <= len(data) else None
+                if val is None:
+                    b = self.m.read(faddr + 4, 4)
+                    val = struct.unpack('<f', b)[0] if b and len(b) == 4 else None
+                if val is None or val != val or not (-1.0 <= val <= 1e7):
+                    continue
+                seen.add(faddr)
+                hits_by_channel[name].append((faddr, val))
 
     def _scan_region(self, base, size, hits_by_channel, seen, stats):
         """Read one region in chunks, retrying smaller pieces when a read
@@ -202,7 +221,9 @@ class Beacons:
         step = 16 * 1024 * 1024
         while pos < size:
             n = min(step, size - pos)
-            want = min(n + OVER, size - pos)
+            # overlap into the next chunk only when the next chunk is inside
+            # this region: reading past the region end fails the whole read
+            want = n if pos + n >= size else n + OVER
             data = self.m.read(base + pos, want)
             if data and len(data) >= n:
                 self._scan_bytes(data, base + pos, hits_by_channel, seen)
@@ -402,12 +423,38 @@ def wow_foreground():
 
 
 # ── rotation ────────────────────────────────────────────────────────────────
-# Mirror of the addon's Triggers.lua order (1-based index == bit index-1 in
-# the mask).  `extra` holds the checks that need the *secret* numbers, which
-# the addon cannot evaluate itself.
+# The rotation itself is edited in game (rotation editor) and reaches us
+# through the beacon: entry i is eligible when bit i-1 of `mask` is set (the
+# addon's plain conditions all passed), its cooldown is over, and the
+# secret-number conditions below pass.  KEYS is only the fallback when the
+# addon could not read or bind a key for an entry.
 KEYS = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
         "SHIFT-F1", "SHIFT-F2", "SHIFT-F3", "SHIFT-F4", "SHIFT-F5", "SHIFT-F6",
-        "SHIFT-F7", "SHIFT-F8"]
+        "SHIFT-F7", "SHIFT-F8", "SHIFT-F9", "SHIFT-F10", "SHIFT-F11", "SHIFT-F12"]
+
+# Names for the entries' spell IDs (the addon publishes spell1..spell24), so
+# the log and the status page can say what is being pressed.
+SPELL_NAMES = {
+    23922: "Shield Slam", 6343: "Thunder Clap", 6572: "Revenge", 2565: "Shield Block",
+    190456: "Ignore Pain", 355: "Taunt", 6552: "Pummel", 100: "Charge",
+    163201: "Execute", 1464: "Slam", 57755: "Heroic Throw", 384110: "Wrecking Throw",
+    6673: "Battle Shout", 1160: "Demoralizing Shout", 23920: "Spell Reflection",
+    871: "Shield Wall", 12975: "Last Stand", 97462: "Rallying Cry", 107574: "Avatar",
+    46968: "Shockwave", 107570: "Storm Bolt", 384318: "Thunderous Roar",
+    228920: "Ravager", 1161: "Challenging Shout", 202168: "Impending Victory",
+    34428: "Victory Rush", 386208: "Defensive Stance", 385952: "Shield Charge",
+}
+
+# Entries without a spell (a plain key press like Acquire Target's Tab) are
+# throttled so they cannot spam the key.
+KEY_ENTRY_INTERVAL = 1.5
+
+
+def entry_name(state, i):
+    sid = int(round(state.get(f"spell{i}") or 0))
+    if sid:
+        return SPELL_NAMES.get(sid, f"spell {sid}")
+    return f"entry {i}"
 
 
 def _hp_pct(s):
@@ -422,50 +469,32 @@ def _mp_pct(s):
     return 100.0 * s["power"] / s["powerMax"]
 
 
-def _impending_victory(s):
-    hp = _hp_pct(s)
-    return hp is not None and hp < 70.0
-
-
-def _aoe2(s):
-    return (s.get("enemyCount") or 0) >= 2
-
-
-def _aoe1(s):
-    return (s.get("enemyCount") or 0) >= 1
-
-
-# (name, key override or None, extra condition or None)
-TRIGGERS = [
-    ("Shield Block", None, None),
-    ("Ignore Pain", None, None),
-    ("Shield Slam", None, None),
-    ("Thunder Clap", None, _aoe1),
-    ("Revenge", None, _aoe1),
-    ("Execute", None, None),
-    ("Slam", None, None),
-    ("Pummel", None, None),
-    ("Thunderous Roar", None, None),
-    ("Ravager", None, None),
-    ("Avatar", None, None),
-    ("Demoralizing Shout", None, None),
-    ("Shockwave", None, _aoe2),
-    ("Storm Bolt", None, None),
-    ("Impending Victory", None, _impending_victory),
-    ("Charge", None, None),
-    ("Taunt", None, None),
-    ("Battle Shout", None, None),
-    ("Defensive Stance", None, None),
-    ("Acquire Target", "Tab", lambda s: (s.get("targetExists") or 0) < 0.5),
-]
-
-# Minimum seconds between two presses of the same trigger (keeps Tab from
-# spamming and cycling the target away).
-MIN_INTERVAL = {"Acquire Target": 1.5}
+def reader_conditions_ok(state, i):
+    """The conditions the addon cannot check itself (secret numbers):
+    health % below/above, rage at least/below."""
+    hb = state.get(f"hpBelow{i}") or 0
+    ha = state.get(f"hpAbove{i}") or 0
+    if hb > 0 or ha > 0:
+        hp = _hp_pct(state)
+        if hp is None:
+            return False
+        if hb > 0 and hp >= hb:
+            return False
+        if ha > 0 and hp <= ha:
+            return False
+    ra = state.get(f"rageAtLeast{i}") or 0
+    rb = state.get(f"rageBelow{i}") or 0
+    if ra > 0 or rb > 0:
+        power = state.get("power") or 0
+        if ra > 0 and power < ra:
+            return False
+        if rb > 0 and power >= rb:
+            return False
+    return True
 
 
 def cooldown_remaining(state, i):
-    """Seconds left on trigger i's cooldown (0 when ready / unknown)."""
+    """Seconds left on entry i's cooldown (0 when ready / unknown)."""
     now = state.get("cdNow") or 0
     st = state.get(f"cdStart{i}") or 0
     du = state.get(f"cdDur{i}") or 0
@@ -475,23 +504,23 @@ def cooldown_remaining(state, i):
 
 
 def choose(state):
-    """Return (index, name, key) of the trigger to press, or (0, None, None)."""
+    """Return (index, name, key) of the entry to press, or (0, None, None)."""
     if state.get("enabled") is not None and state["enabled"] < 0.5:
         return 0, None, None          # toggled off with ` in game
     mask = int(round(state.get("mask") or 0))
     if not mask:
         return 0, None, None
     cd_now = state.get("cdNow") or 0
-    for i, (name, key_override, extra) in enumerate(TRIGGERS, 1):
+    for i in range(1, N_TRIGGERS + 1):
         if not (mask & (1 << (i - 1))):
             continue
         if cd_now and cooldown_remaining(state, i) > 0.2:
             continue          # IsSpellUsable ignores cooldowns; we do not
-        if extra is not None and not extra(state):
+        if not reader_conditions_ok(state, i):
             continue
         # the key the addon read from the player's real bindings wins
-        key = key_name_from_code(state.get(f"key{i}")) or key_override or KEYS[i - 1]
-        return i, name, key
+        key = key_name_from_code(state.get(f"key{i}")) or KEYS[i - 1]
+        return i, entry_name(state, i), key
     return 0, None, None
 
 
@@ -524,19 +553,31 @@ def describe(vals):
                      f"hp={n(f'np{i}_health')}/{n(f'np{i}_healthMax')} "
                      f"range={n(f'np{i}_inRange')} "
                      f"auras({n(f'np{i}_auraCount')})={[a for a in au if a]}")
-    lines.append(f"mask     {n('mask')} ({n('mask'):020b})")
+    lines.append(f"mask     {n('mask')} ({n('mask'):024b})")
     keys = []
     for i in range(1, N_TRIGGERS + 1):
         k = key_name_from_code(vals.get(f"key{i}"))
-        if k:
-            keys.append(f"{i}:{k}")
-    lines.append("keys     " + (" ".join(keys) if keys else "(none read yet)"))
+        sid = n(f"spell{i}")
+        if k or sid:
+            keys.append(f"{i}:{entry_name(vals, i)}={k or '-'}")
+    lines.append("entries  " + (" ".join(keys) if keys else "(none)"))
     cds = []
     for i in range(1, N_TRIGGERS + 1):
         rem = cooldown_remaining(vals, i)
         if rem > 0.2:
             cds.append(f"{i}:{rem:.1f}s")
     lines.append("cooldown " + (" ".join(cds) if cds else "(none)"))
+    conds = []
+    for i in range(1, N_TRIGGERS + 1):
+        parts = []
+        for k, label in (("hpBelow", "hp<"), ("hpAbove", "hp>"),
+                         ("rageAtLeast", "rage>="), ("rageBelow", "rage<")):
+            v = n(f"{k}{i}")
+            if v:
+                parts.append(f"{label}{v}")
+        if parts:
+            conds.append(f"{i}:{','.join(parts)}")
+    lines.append("cond     " + (" ".join(conds) if conds else "(none)"))
     return "\n".join(lines)
 
 
@@ -584,6 +625,11 @@ def snapshot(state, chosen, presses, last_press):
         "cooldowns": {str(i): round(cooldown_remaining(state, i), 1)
                       for i in range(1, N_TRIGGERS + 1)
                       if cooldown_remaining(state, i) > 0.2},
+        # reader-side conditions per entry (health / rage thresholds)
+        "condRaw": {str(i): {"hpBelow": n(f"hpBelow{i}"), "hpAbove": n(f"hpAbove{i}"),
+                             "rageAtLeast": n(f"rageAtLeast{i}"), "rageBelow": n(f"rageBelow{i}")}
+                    for i in range(1, N_TRIGGERS + 1)
+                    if n(f"hpBelow{i}") or n(f"hpAbove{i}") or n(f"rageAtLeast{i}") or n(f"rageBelow{i}")},
         # raw cooldown channels, for debugging secret values in combat
         "cdNow": round(state.get("cdNow") or 0, 2),
         "cdRaw": {str(i): [round(state.get(f"cdStart{i}") or 0, 2),
@@ -693,7 +739,8 @@ def main():
                         f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
             i, name, key = choose(state)
             now = time.time()
-            if i and name in MIN_INTERVAL and now - last_by_name.get(name, 0) < MIN_INTERVAL[name]:
+            if i and (state.get(f"spell{i}") or 0) < 0.5 and now - last_by_name.get(i, 0) < KEY_ENTRY_INTERVAL:
+                # plain key entry (e.g. Acquire Target = Tab): do not spam it
                 i, name, key = 0, None, None
             if dry and now - last_status >= 0.5:
                 last_status = now
@@ -705,7 +752,7 @@ def main():
             if i and (now - last) >= 0.12:
                 last = now
                 last_trigger = i
-                last_by_name[name] = now
+                last_by_name[i] = now
                 if dry:
                     print(f"{now % 1000:7.2f} #{i:2d} {name:18s} key={key:9s} "
                           f"hp={_hp_pct(state):.0f}% rage={state['power']:.0f} "
