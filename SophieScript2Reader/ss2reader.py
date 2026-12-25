@@ -508,14 +508,21 @@ def reader_conditions_ok(state, i):
 
 
 # entry index -> (startTime, expiry) for the cooldown we believe is running.
-# C_Spell.GetSpellCooldown reports the GCD's duration (1.35 s) with the cast's
-# startTime while the GCD runs, and the spell's own duration (8.1 s) with the
-# same startTime afterwards -- and it can flip back to 1.35 in between.  Using
-# the raw duration let remaining fall under 0.2 s after ~1.15 s and press the
-# spell again while its real cooldown still had seconds to run (Shield Slam).
-# So for as long as startTime stays the same we keep the furthest expiry seen.
+# C_Spell.GetSpellCooldown reports the spell's own cooldown (startTime = the
+# cast, duration = the real cooldown, 8.1 s for Shield Slam) -- but while the
+# spell sits on the global cooldown it instead reports the GCD (duration
+# 1.35 s, startTime = the most recent cast of anything), and it can flip
+# between the two for the same startTime.  Using the raw numbers let the GCD
+# sample replace the real cooldown and remaining fall under 0.2 s ~1.15 s
+# after a cast, so the reader pressed Shield Slam again and again while its
+# real cooldown still had seconds to run.  So:
+#   * a GCD-length sample never shrinks a cooldown that is still running
+#     (it can only extend it when the GCD itself starts later);
+#   * a real-cooldown sample with the same startTime keeps the furthest
+#     expiry; a new startTime is a new cast and replaces it.
 CD_EXPIRY = {}
 CD_START_TOL = 0.05
+GCD_MAX = 1.6      # a reported duration at or below this is the GCD, not a cooldown
 
 
 def track_cooldowns(state):
@@ -527,9 +534,16 @@ def track_cooldowns(state):
         exp = (st + du) if (st > 0 and du > 0) else 0.0
         prev = CD_EXPIRY.get(i)
         if exp > 0:
-            if prev and abs(st - prev[0]) <= CD_START_TOL:
-                exp = max(exp, prev[1])          # GCD duration must not shrink it
-            CD_EXPIRY[i] = (st, exp)
+            if du <= GCD_MAX:
+                running = prev[1] if (prev and now and prev[1] > now) else 0.0
+                if running >= exp:
+                    CD_EXPIRY[i] = (prev[0], running)   # keep the real cooldown
+                else:
+                    CD_EXPIRY[i] = (st, exp)
+            elif prev and abs(st - prev[0]) <= CD_START_TOL:
+                CD_EXPIRY[i] = (prev[0], max(exp, prev[1]))
+            else:
+                CD_EXPIRY[i] = (st, exp)
         elif prev and not (now and now < prev[1]):
             CD_EXPIRY.pop(i, None)               # gone, and not still running
 

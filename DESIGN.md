@@ -110,6 +110,33 @@ startTime/duration raw and the reader skips a trigger while
 `cdStart + cdDur - cdNow > 0.2`. Without this the rotation sticks on the
 highest-priority spell forever.
 
+`C_Spell.GetSpellCooldown` has two shapes in 12.x. When the spell is on its
+own cooldown it reports the real thing (startTime = the cast, duration = 8.1 s
+for Shield Slam). While the spell only sits on the global cooldown it reports
+the GCD instead: duration 1.35 s, startTime = the most recent cast of anything
+(so the startTime keeps moving as the rotation casts), and the same startTime
+can show 1.35 first and 8.1 a moment later. The API also returns 0/0 for a
+spell that is off cooldown. Taking the raw duration as the cooldown let a GCD
+sample replace Shield Slam's 8.1 s cooldown, so remaining fell under 0.2 s
+about 1.15 s after the cast and the reader pressed Shield Slam over and over
+(84 presses in one 4-minute log window, 14 of them inside a real cooldown).
+
+So the reader keeps `CD_EXPIRY[i] = (startTime, expiry)` through
+`track_cooldowns(state)`, called on every beacon read:
+
+* a sample with duration <= `GCD_MAX` (1.6 s) is the GCD: it never shrinks a
+  cooldown that is still running (the stored start is kept), and it only
+  starts a new expiry when the old one has passed;
+* a sample with a longer duration is the spell's own cooldown: the same
+  startTime (tolerance 0.05 s) keeps the furthest expiry, a new startTime is a
+  new cast and replaces it;
+* 0/0 drops the entry only once the stored expiry has passed.
+
+Replaying the old status log through this tracker gives 0 early Shield Slam
+presses (was 14). The addon also records `cd.isActive` (a NeverSecret boolean in
+12.0.1) in `SS.Beacon.cdActive` so the in-game panel and the editor footer can
+label an entry "on cooldown" instead of offering it as the next press.
+
 ### Reading the player's real key bindings
 
 The addon does not impose keys: `Bridge.lua` reads what the player actually
@@ -379,6 +406,16 @@ PATH runs the pyenv shim). The reader needs only the standard library.
   it does not press again before the addon's 0.1 s beacon tick has published
   the new cooldown / GCD (found 2026-12-25: a second press 0.12 s later made
   the game say "not ready yet").
+* Cooldown duration flip: `C_Spell.GetSpellCooldown` reports the GCD (1.35 s,
+  startTime = the latest cast of anything) while a spell is only on the GCD and
+  the spell's own cooldown (8.1 s for Shield Slam) when it has one, and it can
+  flip between the two; it returns 0/0 for a spell that is off cooldown. The
+  reader's `CD_EXPIRY` / `track_cooldowns` treats durations <= 1.6 s as the GCD
+  (never shrinking a running cooldown) and longer ones as the real cooldown, so
+  Shield Slam is no longer pressed while it has seconds left (found 2026-12-25:
+  the old reader pressed it 84 times in 4 minutes, 14 inside a real cooldown).
+  The panel and editor footer read `SS.Beacon.cdActive[i]` (`cd.isActive`) and
+  tag on-cooldown entries instead of naming them as the next press.
 * Press rate: at most one key per 0.12 s, 30-80 ms random delay before
   SendInput, only while Wow.exe is the foreground window.
 * `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is
