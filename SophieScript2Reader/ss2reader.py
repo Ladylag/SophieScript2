@@ -236,22 +236,26 @@ class Beacons:
             pos += n
             step = 16 * 1024 * 1024
 
-    def locate(self):
-        """One pass over readable memory: find the 3-byte float suffix that
-        every magic value shares, turn each hit into a channel, keep the hits
-        whose following float looks like a real value, then pick the hits
-        nearest the calibrate anchor (the frame whose value reads 777)."""
-        suffix = MAGIC_SUFFIX
-        nch = len(CHANNELS)
-        hits_by_channel = {name: [] for name in CHANNELS}
-        seen = set()
-        stats = {"failed": 0}
+    def _scan_window(self, center, radius, hits_by_channel, seen, stats):
+        """Scan only the part of each region that lies within `radius` of
+        `center` -- the fast path used when the beacon frames were rebuilt
+        (e.g. /reload) and the new ones sit near the old ones."""
+        lo_c, hi_c = center - radius, center + radius
         for base, size, prot, typ in self.m.regions_list():
-            self._scan_region(base, size, hits_by_channel, seen, stats)
-        anchor = None
+            lo = max(base, lo_c)
+            hi = min(base + size, hi_c)
+            if hi > lo:
+                self._scan_region(lo, hi - lo, hits_by_channel, seen, stats)
+
+    def _finish_locate(self, hits_by_channel, seen, stats):
+        """Turn a scan's hits into channel addresses (nearest the calibrate
+        anchor).  Returns True when every channel was found and the anchor
+        really reads 777."""
+        nch = len(CHANNELS)
+        anchor, anchor_ok = None, False
         for h, v in hits_by_channel.get("calibrate", []):
             if abs(v - 777.0) < 0.5:
-                anchor = h
+                anchor, anchor_ok = h, True
                 break
         if anchor is None:
             c = hits_by_channel.get("calibrate") or []
@@ -266,11 +270,60 @@ class Beacons:
         self.missing = [c for c in CHANNELS if c not in self.addrs]
         self.diag = (f"hits={len(seen)} found={len(self.addrs)}/{nch} "
                      f"failed_reads={stats['failed']} "
-                     f"anchor_ok={anchor is not None and any(abs(v - 777.0) < 0.5 for h, v in hits_by_channel.get('calibrate', []) if h == anchor)}")
+                     f"anchor_ok={anchor_ok}")
         if self.missing:
             self.diag += " missing=" + ",".join(self.missing[:8]) + \
                          ("..." if len(self.missing) > 8 else "")
         self._save_cache()
+        return anchor_ok and not self.missing
+
+    def locate(self, near=None):
+        """One pass over readable memory: find the 3-byte float suffix that
+        every magic value shares, turn each hit into a channel, keep the hits
+        whose following float looks like a real value, then pick the hits
+        nearest the calibrate anchor (the frame whose value reads 777).
+
+        `near` (an old anchor address) first tries a window around it: after
+        a /reload the rebuilt frames are usually allocated close to the old
+        ones, which turns a full ~80 s scan into about a second."""
+        self.diag = ""
+        if near:
+            hits = {name: [] for name in CHANNELS}
+            seen, stats = set(), {"failed": 0}
+            self._scan_window(near, 64 * 1024 * 1024, hits, seen, stats)
+            if self._finish_locate(hits, seen, stats):
+                self.diag = "near " + self.diag
+                return self.addrs
+        # full scan, split across threads: ReadProcessMemory releases the GIL
+        # and the whole readable image is several GB, so this is the part that
+        # takes tens of seconds single-threaded
+        import concurrent.futures as cf
+        regs = sorted(self.m.regions_list(), key=lambda r: -r[1])
+        nthreads = max(1, min(8, os.cpu_count() or 2))
+        buckets = [[] for _ in range(nthreads)]
+        load = [0] * nthreads
+        for reg in regs:
+            k = load.index(min(load))
+            buckets[k].append(reg)
+            load[k] += reg[1]
+
+        def work(bucket):
+            h = {name: [] for name in CHANNELS}
+            s, st = set(), {"failed": 0}
+            for base, size, prot, typ in bucket:
+                self._scan_region(base, size, h, s, st)
+            return h, s, st
+
+        hits_by_channel = {name: [] for name in CHANNELS}
+        seen = set()
+        stats = {"failed": 0}
+        with cf.ThreadPoolExecutor(max_workers=nthreads) as ex:
+            for h, s, st in ex.map(work, buckets):
+                for name, lst in h.items():
+                    hits_by_channel[name].extend(lst)
+                seen |= s
+                stats["failed"] += st["failed"]
+        self._finish_locate(hits_by_channel, seen, stats)
         return self.addrs
 
     def read(self):
@@ -813,8 +866,11 @@ def main():
                     except Exception as e:
                         mon.log(f"reattach failed: {e!r}")
                 else:
-                    bc.locate()
-                    mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels, "
+                    t_scan = time.time()
+                    old_anchor = bc.anchor
+                    bc.locate(near=old_anchor)
+                    mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels in "
+                            f"{time.time() - t_scan:.1f}s, "
                             f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
                 state = bc.read()
                 track_cooldowns(state)
@@ -836,15 +892,22 @@ def main():
                       f"enabled={state.get('enabled', 0):.0f} "
                       f"mask={int(state['mask']):06d} -> {name or '-'}")
             if i and (now - last) >= 0.12:
-                last = now
-                last_trigger = i
-                last_by_name[i] = now
-                last_press_at[lock] = now
                 if dry:
+                    last = now
+                    last_trigger = i
+                    last_by_name[i] = now
+                    last_press_at[lock] = now
                     print(f"{now % 1000:7.2f} #{i:2d} {name:18s} key={key:9s} "
                           f"hp={_hp_pct(state):.0f}% rage={state['power']:.0f} "
                           f"enemies={state['enemyCount']:.0f} mask={int(state['mask'])}")
                 elif wow_foreground():
+                    # only book-keeping when the key really goes out: with WoW
+                    # in the background the press lockout would otherwise keep
+                    # resetting and the reader would show the entry as skipped
+                    last = now
+                    last_trigger = i
+                    last_by_name[i] = now
+                    last_press_at[lock] = now
                     time.sleep(random.uniform(0.03, 0.08))
                     send_key(key)
                     presses += 1
