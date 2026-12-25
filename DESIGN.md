@@ -54,9 +54,16 @@ Instead the **addon** hands the numbers over through the UI:
 * float32 spacing at 1.2e8 is 8, so magic values step by 8:
   `MAGIC = 123456000`, channel *i* = `MAGIC + (i-1)*8`.
 * All magic values are within 64 ULPs of MAGIC, so the top three bytes of the
-  little-endian float are identical â†’ **one 3-byte search** over readable
-  memory finds every channel (â‰ˆ20 s once per process, cached in
-  `beacon_cache.json` and reused while the `calibrate` channel still reads 777).
+  little-endian float are identical, so **one 3-byte search** over readable
+  memory finds every channel (cached in `beacon_cache.json` and reused while
+  the `calibrate` channel still reads 777). The search runs over ~8 GB of
+  readable memory on 8 threads (`locate()` splits the regions evenly across a
+  ThreadPoolExecutor; ReadProcessMemory releases the GIL), about 8 s instead of
+  ~27 s single-threaded. `locate(near=old_anchor)` first tries a +-64 MB window
+  around the previous anchor (~0.15 s) in case a rebuilt set of frames landed
+  next to the old ones, and falls back to the full scan when that finds only
+  some of the 308 channels (in practice the frames sit in clusters up to 7 GB
+  apart, so the full scan is what normally runs).
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
@@ -417,7 +424,16 @@ PATH runs the pyenv shim). The reader needs only the standard library.
   The panel and editor footer read `SS.Beacon.cdActive[i]` (`cd.isActive`) and
   tag on-cooldown entries instead of naming them as the next press.
 * Press rate: at most one key per 0.12 s, 30-80 ms random delay before
-  SendInput, only while Wow.exe is the foreground window.
+  SendInput, only while Wow.exe is the foreground window. The press bookkeeping
+  (`last_press_at` lockout, `last_by_name`, `last`, and so the `chosen` in the
+  status) is only updated when a key is really sent: with WoW in the
+  background the old code reset the lockout every tick and the status showed
+  the entry alternating between "Shield Block" and "-" (found 2026-12-25).
+* A `/reload` rebuilds the beacon frames, so `calibrate` stops reading 777 and
+  the reader rescans: it presses nothing while that runs. It was 80 s
+  single-threaded on the Gaming PC, which looked like "stopped pressing"
+  (found 2026-12-25); it is now ~8 s on VRQUEEN with the threaded scan and the
+  log line reports the duration ("rescan: 308/308 channels in 8.2s").
 * `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is
   ready for turn-in and the tutorial step is "Open your Spellbook and find
   Charge".
