@@ -158,50 +158,75 @@ class Beacons:
         except Exception:
             pass
 
+    def _scan_bytes(self, data, base, hits_by_channel, seen):
+        """Find every magic float in one read chunk and record its channel."""
+        suffix = MAGIC_SUFFIX
+        nch = len(CHANNELS)
+        off = 0
+        while True:
+            i = data.find(suffix, off)
+            if i < 0:
+                break
+            off = i + 1
+            if i < 1:
+                continue
+            faddr = base + i - 1
+            if faddr & 3:
+                continue  # floats are 4-byte aligned
+            if faddr in seen:
+                continue
+            v = struct.unpack('<f', data[i - 1:i + 3])[0]
+            idx = int(round((v - MAGIC) / STEP)) + 1
+            if not (1 <= idx <= nch) or magic_for(idx) != v:
+                continue
+            name = CHANNELS[idx - 1]
+            if len(hits_by_channel[name]) >= 64:
+                continue
+            val = struct.unpack('<f', data[i + 3:i + 7])[0] \
+                if i + 7 <= len(data) else None
+            if val is None:
+                b = self.m.read(faddr + 4, 4)
+                val = struct.unpack('<f', b)[0] if b and len(b) == 4 else None
+            if val is None or val != val or not (-1.0 <= val <= 1e7):
+                continue
+            seen.add(faddr)
+            hits_by_channel[name].append((faddr, val))
+
+    def _scan_region(self, base, size, hits_by_channel, seen, stats):
+        """Read one region in chunks, retrying smaller pieces when a read
+        fails (a single failed 16 MB read would otherwise lose every channel
+        that lives in that region).  Chunks overlap by 8 bytes so a magic
+        float straddling a boundary is still found."""
+        OVER = 8
+        pos = 0
+        step = 16 * 1024 * 1024
+        while pos < size:
+            n = min(step, size - pos)
+            want = min(n + OVER, size - pos)
+            data = self.m.read(base + pos, want)
+            if data and len(data) >= n:
+                self._scan_bytes(data, base + pos, hits_by_channel, seen)
+                pos += n
+                continue
+            if step > 64 * 1024:
+                step //= 8
+                continue
+            stats["failed"] += 1
+            pos += n
+            step = 16 * 1024 * 1024
+
     def locate(self):
         """One pass over readable memory: find the 3-byte float suffix that
         every magic value shares, turn each hit into a channel, keep the hits
         whose following float looks like a real value, then pick the hits
         nearest the calibrate anchor (the frame whose value reads 777)."""
-        m = self.m
         suffix = MAGIC_SUFFIX
         nch = len(CHANNELS)
         hits_by_channel = {name: [] for name in CHANNELS}
-        CHUNK = 16 * 1024 * 1024
-        for base, size, prot, typ in m.regions_list():
-            pos = 0
-            while pos < size:
-                n = min(CHUNK, size - pos)
-                data = m.read(base + pos, n)
-                if not data:
-                    break
-                off = 0
-                while True:
-                    i = data.find(suffix, off)
-                    if i < 0:
-                        break
-                    off = i + 1
-                    if i < 1:
-                        continue
-                    faddr = base + pos + i - 1
-                    if faddr & 3:
-                        continue  # floats are 4-byte aligned
-                    v = struct.unpack('<f', data[i - 1:i + 3])[0]
-                    idx = int(round((v - MAGIC) / STEP)) + 1
-                    if not (1 <= idx <= nch) or magic_for(idx) != v:
-                        continue
-                    name = CHANNELS[idx - 1]
-                    if len(hits_by_channel[name]) >= 64:
-                        continue
-                    val = struct.unpack('<f', data[i + 3:i + 7])[0] \
-                        if i + 7 <= len(data) else None
-                    if val is None:
-                        b = m.read(faddr + 4, 4)
-                        val = struct.unpack('<f', b)[0] if b else None
-                    if val is None or val != val or not (-1.0 <= val <= 1e7):
-                        continue
-                    hits_by_channel[name].append((faddr, val))
-                pos += n
+        seen = set()
+        stats = {"failed": 0}
+        for base, size, prot, typ in self.m.regions_list():
+            self._scan_region(base, size, hits_by_channel, seen, stats)
         anchor = None
         for h, v in hits_by_channel.get("calibrate", []):
             if abs(v - 777.0) < 0.5:
@@ -217,6 +242,13 @@ class Beacons:
                 continue
             self.addrs[name] = (good[0][0] if anchor is None
                                 else min(good, key=lambda hv: abs(hv[0] - anchor))[0])
+        self.missing = [c for c in CHANNELS if c not in self.addrs]
+        self.diag = (f"hits={len(seen)} found={len(self.addrs)}/{nch} "
+                     f"failed_reads={stats['failed']} "
+                     f"anchor_ok={anchor is not None and any(abs(v - 777.0) < 0.5 for h, v in hits_by_channel.get('calibrate', []) if h == anchor)}")
+        if self.missing:
+            self.diag += " missing=" + ",".join(self.missing[:8]) + \
+                         ("..." if len(self.missing) > 8 else "")
         self._save_cache()
         return self.addrs
 
@@ -609,8 +641,14 @@ def main():
             time.sleep(2)
 
     line = f"beacons: {len(bc.addrs)}/{len(CHANNELS)} channels, anchor={hex(bc.anchor) if bc.anchor else None}"
+    if getattr(bc, "diag", None):
+        line += f" ({bc.diag})"
     print(line)
     mon.log(line + f" wow_pid={mem.pid}")
+    if len(bc.addrs) < len(CHANNELS) and getattr(bc, "missing", None):
+        tail = bc.missing[-1]
+        if tail in ("cdDur20", "cdDur19", "cdDur18", "cdStart20", "cdNow"):
+            mon.log("beacons: the game seems to run an older addon build -- /reload in game to load the current one")
 
     if once:
         vals = bc.read()
@@ -626,6 +664,7 @@ def main():
     presses = 0
     misses = 0
     last_state_key = None
+    last_locate = time.time()
     last_update_check = time.time()
     deadline = None
     if "--time" in args:
@@ -634,10 +673,18 @@ def main():
         if deadline is not None and time.time() >= deadline:
             break
         try:
+            now_scan = time.time()
             state = bc.read()
-            if state.get("calibrate") is None or abs(state["calibrate"] - 777.0) > 0.5:
+            cal = state.get("calibrate")
+            if (cal is None or abs(cal - 777.0) > 0.5) and now_scan - last_locate >= 15.0:
+                # the beacon moved (e.g. /reload rebuilt the frames): re-scan.
+                # rate-limited so a bad scan cannot spin the reader forever.
+                last_locate = now_scan
+                mon.log(f"rescan: calibrate={cal!r} (was {len(bc.addrs)}/{len(CHANNELS)} channels)")
                 bc.locate()
                 state = bc.read()
+                mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels, "
+                        f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
             i, name, key = choose(state)
             now = time.time()
             if i and name in MIN_INTERVAL and now - last_by_name.get(name, 0) < MIN_INTERVAL[name]:
