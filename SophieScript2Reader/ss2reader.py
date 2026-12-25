@@ -507,12 +507,44 @@ def reader_conditions_ok(state, i):
     return True
 
 
+# entry index -> (startTime, expiry) for the cooldown we believe is running.
+# C_Spell.GetSpellCooldown reports the GCD's duration (1.35 s) with the cast's
+# startTime while the GCD runs, and the spell's own duration (8.1 s) with the
+# same startTime afterwards -- and it can flip back to 1.35 in between.  Using
+# the raw duration let remaining fall under 0.2 s after ~1.15 s and press the
+# spell again while its real cooldown still had seconds to run (Shield Slam).
+# So for as long as startTime stays the same we keep the furthest expiry seen.
+CD_EXPIRY = {}
+CD_START_TOL = 0.05
+
+
+def track_cooldowns(state):
+    """Fold a beacon snapshot into CD_EXPIRY (call after every read)."""
+    now = state.get("cdNow") or 0
+    for i in range(1, N_TRIGGERS + 1):
+        st = state.get(f"cdStart{i}") or 0
+        du = state.get(f"cdDur{i}") or 0
+        exp = (st + du) if (st > 0 and du > 0) else 0.0
+        prev = CD_EXPIRY.get(i)
+        if exp > 0:
+            if prev and abs(st - prev[0]) <= CD_START_TOL:
+                exp = max(exp, prev[1])          # GCD duration must not shrink it
+            CD_EXPIRY[i] = (st, exp)
+        elif prev and not (now and now < prev[1]):
+            CD_EXPIRY.pop(i, None)               # gone, and not still running
+
+
 def cooldown_remaining(state, i):
     """Seconds left on entry i's cooldown (0 when ready / unknown)."""
     now = state.get("cdNow") or 0
+    if not now:
+        return 0.0
+    tr = CD_EXPIRY.get(i)
+    if tr:
+        return max(0.0, tr[1] - now)
     st = state.get(f"cdStart{i}") or 0
     du = state.get(f"cdDur{i}") or 0
-    if not now or du <= 0.5 or st <= 0:
+    if du <= 0.5 or st <= 0:
         return 0.0
     return max(0.0, st + du - now)
 
@@ -718,6 +750,7 @@ def main():
 
     if once:
         vals = bc.read()
+        track_cooldowns(vals)
         print(describe(vals))
         return
 
@@ -742,6 +775,7 @@ def main():
         try:
             now_scan = time.time()
             state = bc.read()
+            track_cooldowns(state)
             cal = state.get("calibrate")
             if (cal is None or abs(cal - 777.0) > 0.5) and now_scan - last_locate >= 15.0:
                 # the beacon moved (e.g. /reload rebuilt the frames): re-scan.
@@ -769,6 +803,7 @@ def main():
                     mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels, "
                             f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
                 state = bc.read()
+                track_cooldowns(state)
             i, name, key = choose(state)
             now = time.time()
             lock = entry_lock(state, i) if i else None

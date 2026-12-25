@@ -989,8 +989,21 @@ function E.Refresh()
 	updating = false
 end
 
+-- first entry the reader would press right now: mask bit set and not on cooldown
+function E.NextReady()
+	local vals = SS.Beacon and SS.Beacon.values or {}
+	local mask = vals.mask or 0
+	local cdActive = SS.Beacon and SS.Beacon.cdActive or {}
+	for i = 1, R.MAX do
+		if math.floor(mask / 2 ^ (i - 1)) % 2 == 1 and cdActive[i] ~= true then
+			return i
+		end
+	end
+	return 0
+end
+
 function E.UpdateLive()
-	local cur = SS.Bridge.index or 0
+	local cur = E.NextReady()
 	for i = 1, R.MAX do
 		local row = rows[i]
 		if row.entry then row.live:SetShown(i == cur) end

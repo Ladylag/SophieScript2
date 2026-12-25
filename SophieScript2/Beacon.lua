@@ -305,9 +305,10 @@ function B:Update()
 
 	-- cooldowns (IsSpellUsable ignores them, and in combat the numbers are secret)
 	vals.cdNow = GetTime()
+	B.cdActive = {}
 	for i = 1, B.MAX do
 		local trig = SS.Triggers[i]
-		local st, du = 0, 0
+		local st, du, active = 0, 0, false
 		if trig then
 			local ok, cd
 			if trig.Spell then
@@ -319,6 +320,12 @@ function B:Update()
 				if type(cd) == "table" then
 					st = num(cd.startTime) or 0
 					du = num(cd.duration) or 0
+					-- isActive is a plain boolean even in combat, so the panel
+					-- can tell an entry on cooldown from one that is ready
+					if cd.isActive ~= nil then
+						local okA, a = pcall(function() return cd.isActive == true end)
+						active = (okA and a and true or false) and true or false
+					end
 				else
 					st = num(cd) or 0
 				end
@@ -326,6 +333,7 @@ function B:Update()
 		end
 		vals["cdStart" .. i] = st
 		vals["cdDur" .. i] = du
+		B.cdActive[i] = active
 	end
 
 	-- reader-side conditions + spell ID per entry

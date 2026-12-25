@@ -120,21 +120,30 @@ function P:Refresh()
 	info:SetText(table.concat(parts, "   "))
 
 	local mask = vals.mask or 0
+	local cdActive = SS.Beacon and SS.Beacon.cdActive or {}
 	local shown, firstKey, firstNote = 0, nil, nil
 	for i, trig in ipairs(SS.Triggers) do
 		if mask >= 2 ^ (i - 1) and math.floor(mask / 2 ^ (i - 1)) % 2 == 1 then
 			local okExtra, note = secretOk(trig, enemies)
+			local onCd = cdActive[i] == true
 			if okExtra ~= false and shown < MAX_LINES then
 				shown = shown + 1
 				local key = SS.Bridge.KeyFor(i) or "?"
 				local fs = rows[shown]
-				if not firstKey and okExtra ~= false then
+				if not firstKey and not onCd then
 					firstKey = key
 					firstNote = note
 				end
-				local tag = okExtra == nil and ("|cffaaaaaa(" .. note .. ")|r") or "|cff40ff40READY|r"
+				local tag
+				if onCd then
+					tag = "|cff888888on cooldown|r"
+				elseif okExtra == nil then
+					tag = "|cffaaaaaa(" .. note .. ")|r"
+				else
+					tag = "|cff40ff40READY|r"
+				end
 				fs:SetText(string.format("%s  %-18s  %-9s  %s",
-					firstKey == key and "|cffffff00>|r" or " ",
+					(not onCd and firstKey == key) and "|cffffff00>|r" or " ",
 					trig.Name, key, tag))
 			end
 		end
