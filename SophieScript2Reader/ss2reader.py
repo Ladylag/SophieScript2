@@ -457,6 +457,20 @@ def entry_name(state, i):
     return f"entry {i}"
 
 
+def entry_lock(state, i):
+    """Lockout key for an entry: the spell ID when it has one (so a rotation
+    listing the same spell twice shares one lockout), else the entry index."""
+    sid = int(round(state.get(f"spell{i}") or 0))
+    return f"spell{sid}" if sid else f"entry{i}"
+
+
+# After a press the addon needs up to its 0.1 s tick (plus the reader's poll)
+# to publish the new cooldown / GCD.  Without this lockout the reader pressed
+# the same spell again 0.12 s later, before the beacon showed the cooldown,
+# and the game answered "not ready yet".
+PRESS_LOCKOUT = 0.4
+
+
 def _hp_pct(s):
     if not s.get("healthMax"):
         return None
@@ -712,6 +726,7 @@ def main():
     last_status = 0.0
     last_publish = 0.0
     last_by_name = {}
+    last_press_at = {}      # entry_lock -> time of the last press (PRESS_LOCKOUT)
     last_press = None
     presses = 0
     misses = 0
@@ -756,6 +771,11 @@ def main():
                 state = bc.read()
             i, name, key = choose(state)
             now = time.time()
+            lock = entry_lock(state, i) if i else None
+            if i and now - last_press_at.get(lock, 0) < PRESS_LOCKOUT:
+                # just pressed this spell: the beacon has not shown its
+                # cooldown / GCD yet, so do not press it again
+                i, name, key = 0, None, None
             if i and (state.get(f"spell{i}") or 0) < 0.5 and now - last_by_name.get(i, 0) < KEY_ENTRY_INTERVAL:
                 # plain key entry (e.g. Acquire Target = Tab): do not spam it
                 i, name, key = 0, None, None
@@ -770,6 +790,7 @@ def main():
                 last = now
                 last_trigger = i
                 last_by_name[i] = now
+                last_press_at[lock] = now
                 if dry:
                     print(f"{now % 1000:7.2f} #{i:2d} {name:18s} key={key:9s} "
                           f"hp={_hp_pct(state):.0f}% rage={state['power']:.0f} "
