@@ -584,6 +584,12 @@ def snapshot(state, chosen, presses, last_press):
         "cooldowns": {str(i): round(cooldown_remaining(state, i), 1)
                       for i in range(1, N_TRIGGERS + 1)
                       if cooldown_remaining(state, i) > 0.2},
+        # raw cooldown channels, for debugging secret values in combat
+        "cdNow": round(state.get("cdNow") or 0, 2),
+        "cdRaw": {str(i): [round(state.get(f"cdStart{i}") or 0, 2),
+                           round(state.get(f"cdDur{i}") or 0, 2)]
+                  for i in range(1, N_TRIGGERS + 1)
+                  if (state.get(f"cdStart{i}") or 0) or (state.get(f"cdDur{i}") or 0)},
         "foreground": bool(wow_foreground_cached()),
     }
 
