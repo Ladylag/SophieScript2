@@ -69,6 +69,11 @@ CHANNELS.append("enabled")   # rotation on/off, toggled by the ` binding
 # by the shared table in the addon's Bridge.lua.
 N_TRIGGERS = 20
 CHANNELS += [f"key{i}" for i in range(1, N_TRIGGERS + 1)]
+# cooldowns: GetTime() when read, plus startTime and duration per trigger
+# (secret in combat, so the reader computes remaining = start + dur - now)
+CHANNELS.append("cdNow")
+CHANNELS += [f"cdStart{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"cdDur{i}" for i in range(1, N_TRIGGERS + 1)]
 
 MAGIC = 123456000
 STEP = 8
@@ -427,6 +432,16 @@ TRIGGERS = [
 MIN_INTERVAL = {"Acquire Target": 1.5}
 
 
+def cooldown_remaining(state, i):
+    """Seconds left on trigger i's cooldown (0 when ready / unknown)."""
+    now = state.get("cdNow") or 0
+    st = state.get(f"cdStart{i}") or 0
+    du = state.get(f"cdDur{i}") or 0
+    if not now or du <= 0.5 or st <= 0:
+        return 0.0
+    return max(0.0, st + du - now)
+
+
 def choose(state):
     """Return (index, name, key) of the trigger to press, or (0, None, None)."""
     if state.get("enabled") is not None and state["enabled"] < 0.5:
@@ -434,9 +449,12 @@ def choose(state):
     mask = int(round(state.get("mask") or 0))
     if not mask:
         return 0, None, None
+    cd_now = state.get("cdNow") or 0
     for i, (name, key_override, extra) in enumerate(TRIGGERS, 1):
         if not (mask & (1 << (i - 1))):
             continue
+        if cd_now and cooldown_remaining(state, i) > 0.2:
+            continue          # IsSpellUsable ignores cooldowns; we do not
         if extra is not None and not extra(state):
             continue
         # the key the addon read from the player's real bindings wins
@@ -481,6 +499,12 @@ def describe(vals):
         if k:
             keys.append(f"{i}:{k}")
     lines.append("keys     " + (" ".join(keys) if keys else "(none read yet)"))
+    cds = []
+    for i in range(1, N_TRIGGERS + 1):
+        rem = cooldown_remaining(vals, i)
+        if rem > 0.2:
+            cds.append(f"{i}:{rem:.1f}s")
+    lines.append("cooldown " + (" ".join(cds) if cds else "(none)"))
     return "\n".join(lines)
 
 
@@ -525,6 +549,9 @@ def snapshot(state, chosen, presses, last_press):
         "presses": presses, "lastPress": last_press,
         "keys": {str(i): (key_name_from_code(state.get(f"key{i}")) or "")
                  for i in range(1, N_TRIGGERS + 1)},
+        "cooldowns": {str(i): round(cooldown_remaining(state, i), 1)
+                      for i in range(1, N_TRIGGERS + 1)
+                      if cooldown_remaining(state, i) > 0.2},
         "foreground": bool(wow_foreground_cached()),
     }
 

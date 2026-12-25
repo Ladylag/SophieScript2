@@ -76,6 +76,13 @@ names[#names + 1] = "enabled"
 -- the key code the reader should press for each trigger (see Bridge.lua)
 B.KEY_CHANNELS = #SS.Triggers
 for i = 1, B.KEY_CHANNELS do names[#names + 1] = "key" .. i end
+-- cooldown per trigger: startTime and duration from C_Spell.GetSpellCooldown
+-- (both are secret in combat, so the reader decides when a spell is still on
+-- cooldown: remaining = cdStart + cdDur - cdNow).  cdNow is GetTime().
+names[#names + 1] = "cdNow"
+B.CD_CHANNELS = #SS.Triggers
+for i = 1, B.CD_CHANNELS do names[#names + 1] = "cdStart" .. i end
+for i = 1, B.CD_CHANNELS do names[#names + 1] = "cdDur" .. i end
 
 B.Channels = names
 
@@ -283,6 +290,26 @@ function B:Update()
 	for i = 1, B.KEY_CHANNELS do
 		local r = read and read[i]
 		vals["key" .. i] = (r and r.code) or 0
+	end
+
+	-- cooldowns (IsSpellUsable ignores them, and in combat the numbers are secret)
+	vals.cdNow = GetTime()
+	for i = 1, B.CD_CHANNELS do
+		local trig = SS.Triggers[i]
+		local st, du = 0, 0
+		if trig and trig.Spell then
+			local ok, cd = pcall(C_Spell.GetSpellCooldown, trig.Spell)
+			if ok and cd then
+				if type(cd) == "table" then
+					st = num(cd.startTime) or 0
+					du = num(cd.duration) or 0
+				else
+					st = num(cd) or 0
+				end
+			end
+		end
+		vals["cdStart" .. i] = st
+		vals["cdDur" .. i] = du
 	end
 
 	self.values = vals
