@@ -149,8 +149,17 @@ died, then Acquire Target (Tab) re-targeted it.
    require `calibrate == 777`.
 4. Deploys the addon to the local `_retail_\Interface\AddOns` (robocopy).
 5. `--deploy-pc` copies the addon + reader to the Gaming PC (192.168.50.89,
-   Sophie's play machine) when it is reachable.
-6. `--push` commits and pushes to GitHub `Ladylag/SophieScript2`.
+   Sophie's play machine) when it is reachable. SMB is closed on that PC, so
+   the admin-share path usually fails; deployment there is done by Melanie
+   (her node has exec on the Gaming PC): both folders were copied on
+   2026-12-24 to `_retail_\Interface\AddOns\SophieScript2` and
+   `C:\WoWScript\SophieScript2Reader`.
+6. `--push` commits and pushes to GitHub `Ladylag/SophieScript2` (private,
+   created 2026-12-24).
+
+Gaming PC Python: 3.13.2 via pyenv-win at
+`C:\Users\ladyl\.pyenv\pyenv-win\versions\3.13.2\python.exe` (`python` on
+PATH runs the pyenv shim). The reader needs only the standard library.
 
 ## Assumptions / defaults ledger
 
