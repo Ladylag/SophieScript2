@@ -451,20 +451,39 @@ def main():
     do_update = "--no-update" not in args
     push_url = arg(args, "--push")
 
+    upd_msg = ""
     if do_update:
         try:
             import update as upd
-            upd.update(verbose=True)
+            n = upd.update(verbose=True)
+            upd_msg = f"update: {n} file(s) changed"
         except Exception as e:
+            upd_msg = f"update skipped: {e!r}"
             print("update skipped:", e)
 
     import monitor
     mon = monitor.Monitor(push_url=push_url)
     mon.log(f"--- start (pid {os.getpid()}) args={' '.join(args)} ---")
+    if upd_msg:
+        mon.log(upd_msg)
 
-    mem = WowMem()
-    bc = Beacons(mem)
-    print(f"beacons: {len(bc.addrs)}/{len(CHANNELS)} channels, anchor={hex(bc.anchor) if bc.anchor else None}")
+    # Wait for Wow.exe instead of dying if the game is not up yet (or restarted).
+    waited = False
+    while True:
+        try:
+            mem = WowMem()
+            bc = Beacons(mem)
+            break
+        except Exception as e:
+            if not waited:
+                waited = True
+                print("waiting for Wow.exe ...", repr(e))
+                mon.log(f"waiting for Wow.exe: {e!r}")
+            time.sleep(2)
+
+    line = f"beacons: {len(bc.addrs)}/{len(CHANNELS)} channels, anchor={hex(bc.anchor) if bc.anchor else None}"
+    print(line)
+    mon.log(line + f" wow_pid={mem.pid}")
 
     if once:
         vals = bc.read()
@@ -555,4 +574,17 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import traceback
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except BaseException:
+        tb = traceback.format_exc()
+        print(tb)
+        try:
+            import monitor
+            monitor.Monitor(push_url="none").log("fatal:\n" + tb)
+        except Exception:
+            pass
+        raise
