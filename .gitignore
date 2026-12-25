@@ -12,3 +12,10 @@ SophieScript2Reader/__pycache__/
 SophieScript2Reader/beacon_cache.json
 __pycache__/
 *.pyc
+SophieScript2Reader/reader.log
+SophieScript2Reader/status.json
+SophieScript2Reader/status.json.tmp
+SophieScript2Reader/updated.txt
+SophieScript2Reader/config.json
+tools/reader_status_log.jsonl
+

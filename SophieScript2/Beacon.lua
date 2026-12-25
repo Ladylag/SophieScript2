@@ -71,6 +71,8 @@ for i = 1, B.NP do names[#names + 1] = "np" .. i .. "_isEnemy" end
 -- player auras (buffs/debuffs on the player)
 names[#names + 1] = "playerAuraCount"
 for i = 1, B.AURAS_PLAYER do names[#names + 1] = "playerAura" .. i end
+-- rotation on/off (backtick binding); the reader only presses keys when 1
+names[#names + 1] = "enabled"
 
 B.Channels = names
 
@@ -269,6 +271,8 @@ function B:Update()
 	local pcount, pids = unitAuras("player", B.AURAS_PLAYER)
 	vals.playerAuraCount = pcount
 	for i = 1, B.AURAS_PLAYER do vals["playerAura" .. i] = pids[i] or 0 end
+
+	vals.enabled = SS.enabled and 1 or 0
 
 	self.values = vals
 

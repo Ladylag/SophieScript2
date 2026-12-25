@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="SS2_TOGGLE" header="SS2" defaultKey="`">
+		SophieScript2_Toggle()
+	</Binding>
+	<Binding name="SS2_PANEL">
+		SophieScript2_TogglePanel()
+	</Binding>
+</Bindings>

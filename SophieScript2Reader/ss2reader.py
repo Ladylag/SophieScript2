@@ -9,6 +9,12 @@ Usage:
     python ss2reader.py            # run the rotation
     python ss2reader.py --dry      # print decisions, send nothing
     python ss2reader.py --once     # print the beacon values once
+    python ss2reader.py --time 20  # run for 20 seconds
+    python ss2reader.py --no-update
+    python ss2reader.py --push none   # no HTTP status push (default: VRQUEEN:8765)
+
+On start it self-updates from GitHub (update.py) and then publishes its state
+to status.json and to the status collector (monitor.py).
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -57,6 +63,7 @@ for _i in range(1, NP + 1):
     CHANNELS.append(f"np{_i}_isEnemy")
 CHANNELS.append("playerAuraCount")
 CHANNELS += [f"playerAura{i}" for i in range(1, AURAS_PLAYER + 1)]
+CHANNELS.append("enabled")   # rotation on/off, toggled by the ` binding
 
 MAGIC = 123456000
 STEP = 8
@@ -347,6 +354,8 @@ MIN_INTERVAL = {"Acquire Target": 1.5}
 
 def choose(state):
     """Return (index, name, key) of the trigger to press, or (0, None, None)."""
+    if state.get("enabled") is not None and state["enabled"] < 0.5:
+        return 0, None, None          # toggled off with ` in game
     mask = int(round(state.get("mask") or 0))
     if not mask:
         return 0, None, None
@@ -369,7 +378,8 @@ def describe(vals):
     lines = []
     lines.append(f"player   hp={n('health')}/{n('healthMax')} "
                  f"({_hp_pct(vals) or 0:.0f}%) rage={n('power')}/{n('powerMax')} "
-                 f"combat={n('inCombat')} dead={n('dead')} calibrate={vals.get('calibrate')}")
+                 f"combat={n('inCombat')} dead={n('dead')} enabled={n('enabled')} "
+                 f"calibrate={vals.get('calibrate')}")
     tn = decode_name(vals, "targetName")
     ta = [n(f"targetAura{i}") for i in range(1, AURAS_TARGET + 1)]
     lines.append(f"target   exists={n('targetExists')} enemy={n('targetIsEnemy')} "
@@ -392,10 +402,65 @@ def describe(vals):
     return "\n".join(lines)
 
 
+def arg(args, name, default=None):
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+    return default
+
+
+def snapshot(state, chosen, presses, last_press):
+    """Compact JSON-able picture of the beacon + decision (for status.json)."""
+    def n(k):
+        v = state.get(k)
+        return 0 if v is None else int(round(v))
+    plates = []
+    for i in range(1, NP + 1):
+        if not n(f"np{i}_healthMax") and not n(f"np{i}_inRange"):
+            continue
+        plates.append({
+            "name": decode_name(state, f"np{i}_name"),
+            "enemy": n(f"np{i}_isEnemy"), "hp": n(f"np{i}_health"),
+            "hpMax": n(f"np{i}_healthMax"), "inRange": n(f"np{i}_inRange"),
+            "auras": [a for a in (n(f"np{i}_aura1"), n(f"np{i}_aura2")) if a],
+        })
+    return {
+        "enabled": n("enabled"), "inCombat": n("inCombat"), "dead": n("dead"),
+        "hp": n("health"), "hpMax": n("healthMax"),
+        "rage": n("power"), "rageMax": n("powerMax"),
+        "target": {
+            "exists": n("targetExists"), "enemy": n("targetIsEnemy"),
+            "name": decode_name(state, "targetName"),
+            "hp": n("targetHealth"), "hpMax": n("targetHealthMax"),
+            "auras": [a for a in (n(f"targetAura{i}") for i in range(1, AURAS_TARGET + 1)) if a],
+        },
+        "playerAuras": [a for a in (n(f"playerAura{i}") for i in range(1, AURAS_PLAYER + 1)) if a],
+        "enemyCount": n("enemyCount"), "nameplateCount": n("nameplateCount"),
+        "petCount": n("petCount"), "mask": n("mask"),
+        "plates": plates,
+        "chosen": {"index": chosen[0], "name": chosen[1], "key": chosen[2]} if chosen[0] else None,
+        "presses": presses, "lastPress": last_press,
+    }
+
+
 def main():
     args = sys.argv[1:]
     dry = "--dry" in args
     once = "--once" in args
+    do_update = "--no-update" not in args
+    push_url = arg(args, "--push")
+
+    if do_update:
+        try:
+            import update as upd
+            upd.update(verbose=True)
+        except Exception as e:
+            print("update skipped:", e)
+
+    import monitor
+    mon = monitor.Monitor(push_url=push_url)
+    mon.log(f"--- start (pid {os.getpid()}) args={' '.join(args)} ---")
 
     mem = WowMem()
     bc = Beacons(mem)
@@ -409,8 +474,12 @@ def main():
     last = 0.0
     last_trigger = 0
     last_status = 0.0
+    last_publish = 0.0
     last_by_name = {}
+    last_press = None
+    presses = 0
     misses = 0
+    last_state_key = None
     deadline = None
     if "--time" in args:
         deadline = time.time() + float(args[args.index("--time") + 1])
@@ -431,6 +500,7 @@ def main():
                 print(f"{now % 1000:7.2f} hp={_hp_pct(state):3.0f}% rage={state['power']:3.0f} "
                       f"tgt={state['targetExists']:.0f}/{state['targetIsEnemy']:.0f} "
                       f"enemies={state['enemyCount']:.0f} combat={state['inCombat']:.0f} "
+                      f"enabled={state.get('enabled', 0):.0f} "
                       f"mask={int(state['mask']):06d} -> {name or '-'}")
             if i and (now - last) >= 0.12:
                 last = now
@@ -443,22 +513,43 @@ def main():
                 elif wow_foreground():
                     time.sleep(random.uniform(0.03, 0.08))
                     send_key(key)
-                    print(f"pressed {key:9s} ({name:18s}) tgt={state['targetExists']:.0f} "
-                          f"combat={state['inCombat']:.0f} hp={_hp_pct(state):.0f}% "
-                          f"rage={state['power']:.0f} enemies={state['enemyCount']:.0f} "
-                          f"mask={int(state['mask'])}")
+                    presses += 1
+                    last_press = {"key": key, "name": name, "clock": time.strftime("%H:%M:%S")}
+                    msg = (f"pressed {key:9s} ({name:18s}) tgt={state['targetExists']:.0f} "
+                           f"combat={state['inCombat']:.0f} hp={_hp_pct(state):.0f}% "
+                           f"rage={state['power']:.0f} enemies={state['enemyCount']:.0f} "
+                           f"mask={int(state['mask'])}")
+                    print(msg)
+                    mon.log(msg)
+            # publish state for remote debugging (~4/s)
+            if now - last_publish >= 0.25:
+                last_publish = now
+                snap = snapshot(state, (i, name, key), presses, last_press)
+                snap["dry"] = dry
+                snap["pid"] = mem.pid
+                mon.status(snap)
+                key_state = (snap["enabled"], snap["inCombat"], snap["target"]["exists"],
+                             snap["enemyCount"], snap["mask"], i)
+                if key_state != last_state_key:
+                    last_state_key = key_state
+                    mon.log(f"state enabled={snap['enabled']} combat={snap['inCombat']} "
+                            f"target={snap['target']['name']!r} enemies={snap['enemyCount']} "
+                            f"hp={snap['hp']}/{snap['hpMax']} rage={snap['rage']} "
+                            f"mask={snap['mask']} -> {name or '-'}")
             misses = 0
             time.sleep(0.05)
         except KeyboardInterrupt:
             break
         except Exception as e:  # keep going: Wow.exe may be restarting
             misses += 1
+            mon.log(f"error: {e!r}")
             if misses > 20:
                 print("lost Wow.exe, waiting...", e)
                 time.sleep(2)
                 try:
                     mem = WowMem()
                     bc = Beacons(mem)
+                    mon.log("reattached")
                 except Exception:
                     pass
 

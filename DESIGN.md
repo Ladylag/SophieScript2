@@ -60,7 +60,7 @@ Instead the **addon** hands the numbers over through the UI:
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (114 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (115 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -81,6 +81,7 @@ Instead the **addon** hands the numbers over through the UI:
 | 61-100 | np{i}_name1..8 | nameplate i name (3 bytes per channel) |
 | 101-105 | np{i}_isEnemy | nameplate i attackable |
 | 106-114 | playerAuraCount, playerAura1..8 | aura spell IDs on the player |
+| 115 | enabled | 1 = rotation ON, 0 = OFF (the backtick toggle) |
 
 Nameplates are sorted attackable-first, so `np1..npN` are the enemies.
 
@@ -121,6 +122,79 @@ and in combat the reader chose Slam (mask 64 = bit 7), pressed F7 via
 SendInput, and rage fell 100 → 80 → 71 → 47 (Slam costs rage) until the dummy
 died, then Acquire Target (Tab) re-targeted it.
 
+Second run (same day, after the tutorial kill levelled the character to 3 and
+taught Shield Slam): mask 68 (bits 3 and 7) -> the reader pressed F3 (Shield
+Slam) until the dummy died, then Tab re-acquired. A backtick OFF made the
+reader press nothing while the mask stayed non-zero; a backtick ON resumed.
+
+## In-game controls and UI
+
+* **Backtick (`)** toggles the rotation on/off. Implemented as a WoW key
+  binding: `Bindings.xml` declares `SS2_TOGGLE` (defaultKey `` ` ``) and
+  `SS2_PANEL`; `Core.lua` defines `BINDING_HEADER_SS2`,
+  `BINDING_NAME_SS2_TOGGLE`, `BINDING_NAME_SS2_PANEL` and the globals
+  `SophieScript2_Toggle()` / `SophieScript2_TogglePanel()`, and at login binds
+  `` ` `` if it is unbound. The state lives in `SS.enabled` (persisted in
+  `SS.db.enabled`) and is published on beacon channel 115, so the reader stops
+  pressing keys within one poll (~0.25 s) of the toggle.
+* **Status panel** (`Panel.lua`): always-on, draggable frame
+  `SophieScript2Panel` (saved position `SS.db.panelPos`), refreshed 10x/s from
+  the same data the beacon publishes: ON/OFF, in combat, target name, enemy
+  count, in melee, "next press: <key>", and the READY trigger rows with their
+  keys. When off it reads "reader idle (rotation off)". Hidden/shown with
+  `/ss panel`, the `SS2_PANEL` binding, or `/ss toggle` / `/ss on` / `/ss off`.
+* Slash commands: `/ss` (help), `/ss on`, `/ss off`, `/ss toggle`, `/ss panel`,
+  `/ss check` (binding report), `/ss keys` (re-bind).
+
+## Deployment without Melanie (GitHub self-update)
+
+The Gaming PC is not reachable from VRQUEEN (no ping, SMB/RDP/WinRM closed),
+so GitHub is the transport instead of a push:
+
+1. `ci/ci.py --push` on VRQUEEN commits and pushes to `Ladylag/SophieScript2`.
+   The repo is **public** so `codeload.github.com/.../zip/refs/heads/main`
+   needs no credentials.
+2. On the Gaming PC, `SophieScript2Reader/update.py` runs at reader start
+   (skipped with `--no-update`): it downloads that zip, and copies
+   `SophieScript2/*` into `_retail_\Interface\AddOns\SophieScript2` and
+   `SophieScript2Reader/*` into the reader folder, writing only files that
+   changed (tmp + `os.replace`). It skips runtime files (`status.json`,
+   `reader.log`, `beacon_cache.json`, `config.json`, `updated.txt`,
+   `__pycache__`) and records the count in `updated.txt`. Env overrides:
+   `SS2_WOW`, `SS2_REPO`, `SS2_BRANCH`.
+3. So "deploying" is just: push from VRQUEEN, then start (or restart) the
+   reader on the Gaming PC. An addon-only change also needs `/reload` in game.
+
+Easy start on the Gaming PC:
+
+* `C:\WoWScript\SophieScript2Reader\Start SophieScript2.cmd` -- cd to its
+  folder, uses `python` (pyenv shim) or falls back to
+  `C:\Users\ladyl\.pyenv\pyenv-win\versions\3.13.2\python.exe`, runs
+  `ss2reader.py %*`, pauses at the end.
+* `install.cmd` (run once) creates `SophieScript2.lnk` on the Desktop and in
+  the Startup folder pointing at that .cmd, so the reader can start at login.
+
+## Remote live monitoring
+
+The reader can be watched from VRQUEEN while Sophie plays:
+
+* `monitor.py` (`Monitor` class) writes `status.json` atomically every 0.25 s
+  and appends to `reader.log` (deduped, rotated at 2 MB), and POSTs the same
+  JSON to a push URL (default `http://192.168.50.175:8765/status`; override
+  with `--push URL` or env `SS2_PUSH`; `--push none` disables). Push failures
+  are swallowed and retried next tick.
+* `tools/status_server.py` on VRQUEEN (stdlib `ThreadingHTTPServer`, port
+  8765) keeps the latest state and appends every push to
+  `tools/reader_status_log.jsonl`. `GET /` is an auto-refreshing HTML page,
+  `/latest` and `/status` are plain text, `/json` is raw.
+* Windows firewall inbound rule `SophieScript2 status` TCP 8765 from
+  `192.168.50.0/24` allows the Gaming PC through.
+* Fallbacks when the LAN push cannot be reached: the reader's console window,
+  `status.json` and `reader.log` in the reader folder on the Gaming PC.
+* The status payload contains the decoded state (hp/rage, target, enemies,
+  mask, chosen trigger, press count, last press, time) so a problem can be
+  diagnosed from VRQUEEN without touching the Gaming PC.
+
 ## Warden / anti-cheat notes
 
 * Warden is a server-pushed module inside Wow.exe; it can change weekly. It
@@ -145,7 +219,7 @@ died, then Acquire Target (Tab) re-targeted it.
 1. Reads `.build.info` → `Version` (currently `12.1.7.71586`) → interface
    number `120107`, rewrites `## Interface:` in `SophieScript2.toc`.
 2. Lua syntax check of every addon file (lupa), Python syntax check.
-3. Live self-test when Wow.exe is running: locate all 114 beacon channels,
+3. Live self-test when Wow.exe is running: locate all 115 beacon channels,
    require `calibrate == 777`.
 4. Deploys the addon to the local `_retail_\Interface\AddOns` (robocopy).
 5. `--deploy-pc` copies the addon + reader to the Gaming PC (192.168.50.89,
@@ -154,8 +228,8 @@ died, then Acquire Target (Tab) re-targeted it.
    (her node has exec on the Gaming PC): both folders were copied on
    2026-12-24 to `_retail_\Interface\AddOns\SophieScript2` and
    `C:\WoWScript\SophieScript2Reader`.
-6. `--push` commits and pushes to GitHub `Ladylag/SophieScript2` (private,
-   created 2026-12-24).
+6. `--push` commits and pushes to GitHub `Ladylag/SophieScript2` (created
+   2026-12-24, made public the same day for the self-update above).
 
 Gaming PC Python: 3.13.2 via pyenv-win at
 `C:\Users\ladyl\.pyenv\pyenv-win\versions\3.13.2\python.exe` (`python` on
@@ -172,7 +246,14 @@ PATH runs the pyenv shim). The reader needs only the standard library.
 * Addon name `SophieScript2`; global table `SophieScript2`; `/ss` commands.
 * Keybinds F1..F12 / SHIFT-F1..SHIFT-F8 as listed above.
 * AutoHotkey dropped as a product (kept only as an old test harness).
-* Beacon: `MAGIC = 123456000`, `STEP = 8`, 114 channels, calibrate = 777.
+* Beacon: `MAGIC = 123456000`, `STEP = 8`, 115 channels, calibrate = 777.
+* Toggle key: backtick. Sent to WoW as VK_OEM_3 works; a SendInput scancode
+  0x29 alone did not trigger the binding in testing (the reader's F-key
+  scancodes do work).
+* Status push target: `http://192.168.50.175:8765/status` (VRQUEEN status
+  server; starts at login from the Startup script tools/ss2-status-server.vbs, or manually with Start-Process python tools/status_server.py
+  8765`); reachability from the Gaming PC across the LAN is still untested.
+* Repo `Ladylag/SophieScript2` is public so the Gaming PC can self-update.
 * Reader scans one pass with the 3-byte float suffix; caches addresses in
   `SophieScript2Reader/beacon_cache.json` keyed by WoW pid.
 * Thresholds applied reader-side: Impending Victory hp < 70%; Shockwave

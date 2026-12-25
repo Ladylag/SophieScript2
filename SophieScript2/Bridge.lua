@@ -51,7 +51,7 @@ end
 function Br.KeyFor(i)
 	local trig = SS.Triggers[i]
 	if trig and trig.Key then return trig.Key end
-	return self.Keys[i]
+	return Br.Keys[i]
 end
 
 -- Bind every trigger to its key. Must be called out of combat.

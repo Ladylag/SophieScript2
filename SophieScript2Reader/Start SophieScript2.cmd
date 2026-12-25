@@ -1,0 +1,14 @@
+@echo off
+rem Start the SophieScript2 reader (Prot Warrior rotation).
+rem Pulls the latest addon + reader from GitHub first, then runs.
+rem Leave this window open while you play; close it (or Ctrl+C) to stop.
+title SophieScript2 reader
+cd /d "%~dp0"
+
+set PY=python
+where python >nul 2>nul || set PY=C:\Users\ladyl\.pyenv\pyenv-win\versions\3.13.2\python.exe
+
+"%PY%" ss2reader.py %*
+echo.
+echo reader stopped.
+pause

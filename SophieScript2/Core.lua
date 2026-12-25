@@ -4,8 +4,13 @@
 
 local SS = {}
 _G.SophieScript2 = SS
-SS.version = "0.1.0"
+SS.version = "0.2.0"
 SS.enabled = true
+
+-- Bindings.xml strings (Key Bindings -> AddOns -> SophieScript2)
+BINDING_HEADER_SS2 = "SophieScript2"
+BINDING_NAME_SS2_TOGGLE = "Toggle rotation on/off"
+BINDING_NAME_SS2_PANEL = "Toggle the status panel"
 SS.CastTimes = {}
 SS.debug = false
 SS.log = {}
@@ -25,6 +30,26 @@ local function msg(text)
 	DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00SophieScript2|r " .. tostring(text))
 end
 SS.Msg = msg
+
+-- ── On/off (backtick binding, /ss on|off, panel checkbox) ────────────────
+function SS.SetEnabled(on, quiet)
+	SS.enabled = on and true or false
+	if SS.db then SS.db.enabled = SS.enabled end
+	if not SS.enabled and SS.Bridge then SS.Bridge:SetIndex(0) end
+	if SS.Beacon then SS.Beacon:Update() end
+	if not quiet then
+		msg(SS.enabled and "rotation |cff00ff00ON|r" or "rotation |cffff5555OFF|r")
+	end
+	return SS.enabled
+end
+
+function SophieScript2_Toggle()
+	SS.SetEnabled(not SS.enabled)
+end
+
+function SophieScript2_TogglePanel()
+	if SS.TogglePanel then SS.TogglePanel() end
+end
 
 -- ── Tick ─────────────────────────────────────────────────────────────────
 local TICK = 0.1
@@ -60,8 +85,18 @@ f:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "PLAYER_LOGIN" then
 		SS.Bridge:Init()
 		if SS.Beacon then SS.Beacon:Init() end
-		if not InCombatLockdown() then SS.Bridge:BindAll() end
-		msg(string.format("v%s loaded. /ss for commands.", SS.version))
+		if not InCombatLockdown() then
+			SS.Bridge:BindAll()
+			-- backtick = rotation on/off.  Bindings.xml gives it as the
+			-- default key; this covers a key that is currently unbound.
+			local okA, action = pcall(GetBindingAction, "`")
+			if okA and (action == nil or action == "") then
+				pcall(SetBinding, "`", "SS2_TOGGLE")
+				pcall(SaveBindings, 2)
+			end
+		end
+		if SS.Panel then SS.Panel:Init() end
+		msg(string.format("v%s loaded. ` toggles, /ss for commands.", SS.version))
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		-- Rebinding only works out of combat; refresh after every fight.
 		SS.Bridge:BindAll()
@@ -168,9 +203,13 @@ function SS.HandleSlash(input)
 	if cmd == "" or cmd == "status" then
 		statusReport()
 	elseif cmd == "on" then
-		SS.enabled = true; SS.db.enabled = true; msg("enabled")
+		SS.SetEnabled(true)
 	elseif cmd == "off" then
-		SS.enabled = false; SS.db.enabled = false; SS.Bridge:SetIndex(0); msg("disabled")
+		SS.SetEnabled(false)
+	elseif cmd == "toggle" then
+		SS.SetEnabled(not SS.enabled)
+	elseif cmd == "panel" then
+		if SS.TogglePanel then SS.TogglePanel() end
 	elseif cmd == "bind" then
 		local ok, bound, failed = SS.Bridge:BindAll()
 		msg("bind: " .. tostring(bound) .. " ok, failed=" .. table.concat(failed or {}, ","))
@@ -195,7 +234,7 @@ function SS.HandleSlash(input)
 	elseif cmd == "bindings" then
 		for _, l in ipairs(SS.Bridge:BindingReport()) do msg(l) end
 	else
-		msg("commands: status | on | off | bind | check | dump | test | debug | bindings")
+		msg("commands: status | on | off | toggle | panel | bind | check | dump | test | debug | bindings | beacon")
 	end
 end
 
