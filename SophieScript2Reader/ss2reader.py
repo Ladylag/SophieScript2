@@ -25,7 +25,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowmem import WowMem  # noqa: E402
+from wowmem import WowMem, find_pid  # noqa: E402
 
 # ── beacon ──────────────────────────────────────────────────────────────────
 NP = 5             # nameplates reported
@@ -733,10 +733,27 @@ def main():
                 # rate-limited so a bad scan cannot spin the reader forever.
                 last_locate = now_scan
                 mon.log(f"rescan: calibrate={cal!r} (was {len(bc.addrs)}/{len(CHANNELS)} channels)")
-                bc.locate()
+                # if the game was restarted the old handle points at a dead
+                # process: attach to the new Wow.exe before scanning
+                try:
+                    newpid = find_pid()
+                except Exception:
+                    newpid = None
+                if newpid and newpid != mem.pid:
+                    mon.log(f"reattach: Wow.exe restarted (pid {mem.pid} -> {newpid})")
+                    try:
+                        mem = WowMem(newpid)
+                        bc = Beacons(mem)
+                        mon.log(f"reattach: {len(bc.addrs)}/{len(CHANNELS)} channels, "
+                                f"anchor={hex(bc.anchor) if bc.anchor else None} "
+                                f"({getattr(bc, 'diag', '')}) wow_pid={mem.pid}")
+                    except Exception as e:
+                        mon.log(f"reattach failed: {e!r}")
+                else:
+                    bc.locate()
+                    mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels, "
+                            f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
                 state = bc.read()
-                mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels, "
-                        f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
             i, name, key = choose(state)
             now = time.time()
             if i and (state.get(f"spell{i}") or 0) < 0.5 and now - last_by_name.get(i, 0) < KEY_ENTRY_INTERVAL:
