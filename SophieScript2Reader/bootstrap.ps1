@@ -6,7 +6,8 @@
 # Run once:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\WoWScript\SophieScript2Reader\bootstrap.ps1
 # or straight from GitHub:
-#   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Ladylag/SophieScript2/main/SophieScript2Reader/bootstrap.ps1 | iex"
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm -UseBasicParsing https://raw.githubusercontent.com/Ladylag/SophieScript2/main/SophieScript2Reader/bootstrap.ps1 | iex"
+# (-UseBasicParsing matters on Windows PowerShell 5.1: without it irm can return an empty string and iex fails)
 
 $ErrorActionPreference = 'Stop'
 $url     = 'https://codeload.github.com/Ladylag/SophieScript2/zip/refs/heads/main'
