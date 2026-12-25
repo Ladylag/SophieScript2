@@ -53,10 +53,17 @@ Disable with `--push none` or env `SS2_PUSH=none`.
 
 ## Keys
 
-The reader presses the key the addon binds to each spell (F1..F12 for triggers
-1-12, SHIFT-F1..SHIFT-F8 for 13-20) using real scancodes through SendInput,
+The reader presses whatever key the addon read from the player's real key
+bindings (beacon channels `key1..key20`, a numeric key code; see
+`Br.KeyIds` in the addon's Bridge.lua and `KEY_NAMES`/`SCAN` here). If a code
+is 0 the reader falls back to F1..F12 / SHIFT-F1..SHIFT-F8. Keys are sent as
+real scancodes through SendInput (modifiers SHIFT/CTRL/ALT supported),
 30-80 ms after deciding, at most once per 0.12 s, and only while Wow.exe is the
 foreground window.
+
+The addon re-reads the bindings at login, after every fight and on
+`UPDATE_BINDINGS` / `UPDATE_MACROS` / `ACTIONBAR_SLOT_CHANGED`; `/ss bind`
+forces a re-read and prints the report, `/ss bindings` just prints it.
 
 ## Files
 
