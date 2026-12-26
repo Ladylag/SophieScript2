@@ -277,6 +277,64 @@ reader press nothing while the mask stayed non-zero; a backtick ON resumed.
   editor), `/ss rotations` (list saved rotations), `/ss rotation <name|index>`
   (switch the active rotation).
 
+## Streamer window (`Streamer.lua`) and `/ss why`
+
+**Streamer** (the old Details! Streamer plugin's job), frame
+`SophieScript2Streamer`, loaded from `Streamer.lua` (added to the .toc after
+`Panel.lua`):
+
+* Top row: the current GCD -- icon and name of the ability that *started* it,
+  a bar that drains over the GCD and the seconds left.  The GCD length is
+  computed addon-side as `1.5 / (1 + GetHaste()/100)` (clamped 0.75..1.5;
+  `GetHaste()` is a plain number), because `C_Spell.GetSpellCooldown` only
+  reports the GCD as a moving startTime with a secret start in combat.  A
+  cast starts a new GCD only when the previous one has ended (`now >=
+  gcdEnd`), so off-GCD abilities (Avatar, Demoralizing Shout) show in the
+  history without restarting the bar.  When the GCD ends the row dims to
+  "ready" but keeps the ability that started it.
+* Below: 5 history rows, newest on top, one row per **confirmed** action.
+  A row is only added on `UNIT_SPELLCAST_SUCCEEDED` with `unit == "player"`
+  -- the game's own report that a cast went through.  Key presses that were
+  swallowed (cooldown, range, no target) never appear.  Duplicate reports of
+  the same spell inside 0.05 s are ignored.  Each row: icon, name, time since
+  the cast, older rows dimmed; the newest row is highlighted.
+* **Secret spellID**: the wiki marks the event's spellID
+  `SecretWhenUnitSpellCastRestricted`.  When `issecretvalue(spellID)` is true
+  the streamer first tries to match the secret against the rotation's spell
+  IDs inside `pcall` (`spellID == sid` yields a secret boolean, only usable
+  in a branch if allowed -- an error just means no match), and failing that
+  falls back to the addon's own guess: the first entry in the beacon mask
+  that is not on cooldown (`guessSpellID`).  Names/icons come from a cache
+  warmed at login (`warmCache`, `R.SpellInfo` is plain-guarded), so a cast in
+  combat never needs a spell-name lookup.
+* Movable: left-drag the title bar; position saved in `SS.db.streamer.pos`.
+  Lock/unlock: right-click anywhere on the frame, click the "unlock/locked"
+  label in the title bar, or `/ss streamer lock`; state in
+  `SS.db.streamer.locked` (locked = drag disabled, still mouse-enabled for
+  the right-click).  `/ss streamer` shows/hides it (`SS.db.streamer.show`),
+  `/ss streamer reset` recentres it.
+
+**`/ss why`** (`SS.WhyReport` in `Core.lua`) exists because the mask can only
+say *that* an entry failed, not which condition.  For every entry it prints
+each condition's result (`type=Y/n/ERR`) and, for spells, the raw answers
+with secrets called out: `C_SpellBook.IsSpellKnown`, `IsPlayerSpell`,
+`C_Spell.IsSpellUsable` usable + insufficient, `C_Spell.IsSpellInRange`,
+`C_Spell.GetSpellCooldown` (startTime/duration/isActive).  If an entry fails
+and the spellbook holds a spell with the same *name* but a different ID it
+says so ("spellbook ID for this name: ...") -- that is how a wrong spell ID
+in a rotation shows up.  The report is also stored in `SS.db.whyReport` so it
+survives a `/reload` and can be read out of the SavedVariables file on the
+Gaming PC.  A quiet capture runs automatically 1.5 s after
+`PLAYER_REGEN_DISABLED` (at most once per 20 s), so just fighting once records
+the in-combat answer with no command needed.
+
+Open question (2026-12-25): Thunder Clap (entry 4, spellID 6343, conds
+inCombat/usable/inRange) never entered the mask; entries 5,6,7,9,10,11,13,14
+also fail while 1,2,3,8,12,15,16,17 pass.  Since Ravager and Avatar
+(inCombat/usable/targetEnemy) fail while Demoralizing Shout (same conditions)
+passes, `usable` is the failing condition there, and entries with `inRange`
+may be failing on range.  The why report is the ground truth.
+
 ## Deployment without Melanie (GitHub self-update)
 
 The Gaming PC is not reachable from VRQUEEN (no ping, SMB/RDP/WinRM closed),
