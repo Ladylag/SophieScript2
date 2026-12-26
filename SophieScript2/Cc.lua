@@ -11,10 +11,12 @@
 --     comes from UnitCastingInfo / UnitChannelInfo, and when that is a secret
 --     boolean it is remembered per spell in the DB the first time it is seen
 --     plain -- out of combat or when the game allows it);
---   * an interrupt entry (Pummel) is always allowed while the cast is
---     interruptible; a stun entry (Shockwave / Storm Bolt) is only allowed
---     when the mob is NOT crowd-control immune AND Pummel is on cooldown
---     (or the cast is not interruptible by Pummel at all);
+--   * an interrupt entry (Pummel) is allowed while the cast is interruptible
+--     AND in the right part of the cast: a cast only in its last 1.25 s, a
+--     channel from 0.25 s after it starts (see Cc.PummelTimingOK);
+--     a stun entry (Shockwave / Storm Bolt) is only allowed when the mob is
+--     NOT crowd-control immune AND Pummel is on cooldown (or the cast is not
+--     interruptible by Pummel at all);
 --   * "hold the interrupt for a really bad spell": if the current cast is a
 --     spell marked BAD, use it; otherwise, if any nearby living enemy has a
 --     bad spell in its repertoire, hold (so the interrupt is saved for it).
@@ -43,6 +45,19 @@ local isSecret = issecretvalue or function() return false end
 Cc.STUNS = { [46968] = true, [107570] = true }   -- Shockwave, Storm Bolt
 Cc.INTERRUPT = 6552                              -- Pummel
 Cc.PUMMEL = 6552
+
+-- Pummel timing (Sophie, 2026-12-26):
+--   a cast    -> only in its last 1.25 s (so the interrupt lands before the
+--                spell finishes, not at the start of a long cast)
+--   a channel -> at least 0.25 s after it starts (a channel that is kicked
+--                immediately can resume; waiting avoids that) and no upper
+--                limit (the channel runs until interrupted)
+Cc.PUMMEL_CAST_WINDOW = 1.25
+Cc.PUMMEL_CHANNEL_DELAY = 0.25
+
+-- Spell Reflect: an enemy's single-target spell on the player that will land
+-- within this many seconds
+Cc.REFLECT_WINDOW = 0.5
 
 local MAX_MOBS = 400
 local MAX_SPELLS_PER_MOB = 40
@@ -221,6 +236,20 @@ function Cc.TargetCast()
 	return out
 end
 
+-- Pummel timing for the target's current cast/channel.  Unknown cast times
+-- (secret in combat) are treated as OK so Pummel still fires.
+function Cc.PummelTimingOK(cast)
+	cast = cast or Cc.TargetCast()
+	if not cast.casting then return false end
+	local now = GetTime()
+	if cast.channel then
+		if not cast.startedAt then return true end
+		return (now - cast.startedAt) >= Cc.PUMMEL_CHANNEL_DELAY
+	end
+	if not cast.endsAt then return true end
+	return (cast.endsAt - now) <= Cc.PUMMEL_CAST_WINDOW
+end
+
 -- true when the current cast can be interrupted by a real interrupt (Pummel)
 function Cc.CastInterruptible(cast)
 	cast = cast or Cc.TargetCast()
@@ -263,6 +292,98 @@ function Cc.BadCasterNearby()
 	return bad
 end
 
+-- Spell Reflect ---------------------------------------------------------------
+--
+-- "An enemy is casting a single-target spell on me and it will land within
+-- 0.5 s."  Who a cast is aimed at is not in UnitCastingInfo, so it comes from
+-- two places:
+--   * COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_START, which carries the caster
+--     and the destination GUID (recorded per caster in Cc.castDest);
+--   * the caster's own target (UnitIsUnit(unit .. "target", "player")), which
+--     also covers a cast that started before the combat log was registered.
+-- The cast's remaining time is UnitCastingInfo/UnitChannelInfo endTimeMs.
+
+Cc.castDest = {}
+
+local function noteCastDest(srcGUID, destGUID, spellID)
+	if type(srcGUID) ~= "string" or type(destGUID) ~= "string" then return end
+	local now = GetTime()
+	Cc.castDest[srcGUID] = { dest = destGUID, spell = spellID, at = now }
+	local n, oldestKey, oldest = 0, nil, math.huge
+	for k, v in pairs(Cc.castDest) do
+		n = n + 1
+		if (v.at or 0) < oldest then oldest = v.at or 0; oldestKey = k end
+	end
+	if n > 60 and oldestKey then Cc.castDest[oldestKey] = nil end
+end
+
+-- attackable, living units around the player: the target and every nameplate
+local function enemyUnits()
+	local units, seen = {}, {}
+	local function add(u)
+		if u and not seen[u] then seen[u] = true; units[#units + 1] = u end
+	end
+	add("target")
+	local ok, list = pcall(C_NamePlate.GetNamePlates)
+	if ok and list then
+		for _, np in ipairs(list) do
+			local unit = np.namePlateUnitToken
+			if not unit then
+				local okU, u = pcall(function() return np.UnitFrame and np.UnitFrame.unit end)
+				if okU then unit = u end
+			end
+			if unit then add(unit) end
+		end
+	end
+	local out = {}
+	for _, u in ipairs(units) do
+		local okC, can = pcall(UnitCanAttack, "player", u)
+		local okD, dead = pcall(UnitIsDead, u)
+		if okC and can == true and not (okD and dead == true) then out[#out + 1] = u end
+	end
+	return out
+end
+
+-- When the unit's current cast/channel ends (GetTime seconds), or nil.
+-- A secret endTimeMs (in combat) reads as nil.
+function Cc.UnitCastEndsAt(unit)
+	local ok, name, _, _, _, endMs = pcall(UnitCastingInfo, unit)
+	if not (ok and name) then
+		local ok2, name2, _, _, _, e2 = pcall(UnitChannelInfo, unit)
+		if ok2 and name2 then endMs = e2 else return nil end
+	end
+	if type(endMs) == "number" and not isSecret(endMs) then return endMs / 1000 end
+	return nil
+end
+
+-- true when an enemy is casting a single-target spell on the player that
+-- will finish within Cc.REFLECT_WINDOW seconds
+function Cc.SpellReflectOK()
+	local now = GetTime()
+	local okP, pguid = pcall(UnitGUID, "player")
+	if not okP or type(pguid) ~= "string" then pguid = nil end
+	for _, unit in ipairs(enemyUnits()) do
+		local onMe = false
+		local okG, guid = pcall(UnitGUID, unit)
+		if okG and type(guid) == "string" and pguid then
+			local rec = Cc.castDest[guid]
+			if rec and rec.dest == pguid and (now - (rec.at or 0)) <= 15 then onMe = true end
+		end
+		if not onMe then
+			local okU, same = pcall(UnitIsUnit, unit .. "target", "player")
+			if okU and same == true then onMe = true end
+		end
+		if onMe then
+			local endsAt = Cc.UnitCastEndsAt(unit)
+			if endsAt then
+				local left = endsAt - now
+				if left > -0.05 and left <= Cc.REFLECT_WINDOW then return true end
+			end
+		end
+	end
+	return false
+end
+
 -- the condition -------------------------------------------------------------
 
 -- Evaluate "casting interruptible spell" for entry e.
@@ -284,6 +405,8 @@ function Cc.InterruptOK(e)
 		if interruptible and not Cc.SpellOnCooldown(Cc.PUMMEL) then return false end
 	else
 		if not interruptible then return false end
+		-- Pummel itself: cast -> last 1.25 s only; channel -> 0.25 s in
+		if sid == Cc.PUMMEL and not Cc.PummelTimingOK(cast) then return false end
 	end
 
 	-- hold for a really bad spell
@@ -328,6 +451,9 @@ ev:SetScript("OnEvent", function(self, event, ...)
 		if Cc._pguid == nil then
 			local okG, g = pcall(UnitGUID, "player")
 			Cc._pguid = (okG and type(g) == "string") and g or false
+		end
+		if sub == "SPELL_CAST_START" then
+			noteCastDest(srcGUID, destGUID, spellID)
 		end
 		if Cc._pguid and srcGUID == Cc._pguid and spellID and Cc.STUNS[spellID] then
 			if sub == "SPELL_MISSED" and missType == "IMMUNE" then
@@ -376,6 +502,28 @@ function Cc.Dump()
 	SS.Msg(string.format("  interruptible=%s pummelReady=%s badCasterNearby=%s",
 		tostring(Cc.CastInterruptible(cast)), tostring(not Cc.SpellOnCooldown(Cc.PUMMEL)),
 		tostring(Cc.BadCasterNearby())))
+	-- Pummel timing: cast -> last 1.25 s, channel -> 0.25 s in
+	local now = GetTime()
+	local timing
+	if cast.casting then
+		if cast.channel then
+			timing = string.format("channel, %.2fs in (need >= %.2fs) -> %s",
+				cast.startedAt and (now - cast.startedAt) or -1, Cc.PUMMEL_CHANNEL_DELAY,
+				tostring(Cc.PummelTimingOK(cast)))
+		else
+			timing = string.format("cast, %.2fs left (need <= %.2fs) -> %s",
+				cast.endsAt and (cast.endsAt - now) or -1, Cc.PUMMEL_CAST_WINDOW,
+				tostring(Cc.PummelTimingOK(cast)))
+		end
+	end
+	SS.Msg("  pummel timing: " .. (timing or "(not casting)")
+		.. string.format("  [cast times %s]", (cast.casting and (cast.endsAt == nil and cast.startedAt == nil))
+			and "SECRET/unknown" or "plain"))
+	-- Spell Reflect: incoming single-target spell on the player within 0.5 s
+	local okT, same = pcall(UnitIsUnit, "targettarget", "player")
+	SS.Msg(string.format("  reflect: incomingWithin%.2fs=%s  target-is-casting-at-me=%s  targetCastEnds=%s",
+		Cc.REFLECT_WINDOW, tostring(Cc.SpellReflectOK()), tostring(okT and same == true),
+		tostring(Cc.UnitCastEndsAt("target"))))
 end
 
 function Cc.DumpMobs()

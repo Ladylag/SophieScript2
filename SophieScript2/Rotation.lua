@@ -64,6 +64,9 @@ R.CONDS = {
 	-- Intervene, enemy -> Shield Charge, else Charge.  True only when that
 	-- cast would land, so the entry is pressed exactly when E does something
 	{ id = "eTarget", label = "E: intervene / charge" },
+	-- an enemy is casting a single-target spell on the player that will land
+	-- within 0.5 s (Cc.SpellReflectOK): put this on Spell Reflect
+	{ id = "spellReflect", label = "Incoming spell 0.5s" },
 }
 R.COND = {}
 for _, c in ipairs(R.CONDS) do R.COND[c.id] = c end
@@ -502,6 +505,10 @@ function R.EvalCond(e, c)
 	elseif t == "eTarget" then
 		if not C.ELogic then return false end
 		local ok, res = pcall(C.ELogic)
+		return ok and res == true
+	elseif t == "spellReflect" then
+		if not SS.Cc or not SS.Cc.SpellReflectOK then return false end
+		local ok, res = pcall(SS.Cc.SpellReflectOK)
 		return ok and res == true
 	elseif t == "enemiesMin" then return C.EnemyCount() >= (c.n or 1)
 	elseif t == "castRecently" then

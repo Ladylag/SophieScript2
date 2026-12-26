@@ -20,14 +20,24 @@ C_Spell = { GetSpellCooldown = function(id) return { startTime = 0, duration = 0
 C_NamePlate = { GetNamePlates = function() return {} end }
 function GetTime() return _now or 1000 end
 function InCombatLockdown() return false end
-function CreateFrame() local f = {}; function f.RegisterEvent() end; function f:SetScript() end; return f end
-function UnitCastingInfo(unit) return _castName, "x", 0, 0, 0, false, "Cast-1", _ni, _castSid end
-function UnitChannelInfo(unit) return nil end
+function CreateFrame()
+  local f = {}
+  function f.RegisterEvent() end
+  function f:SetScript(k, fn) f[k] = fn end
+  _frame = f
+  return f
+end
+function UnitCastingInfo(unit) return _castName, "x", 0, _castStartMs or 0, _castEndMs or 0, false, "Cast-1", _ni, _castSid end
+function UnitChannelInfo(unit) return _chanName, "x", 0, _chanStartMs or 0, _chanEndMs or 0, false, _ni, _castSid end
 function UnitName(unit) return _names and _names[unit] or _targetName end
 function UnitCanAttack() return true end
 function UnitIsDead() return false end
-function UnitGUID() return "Creature-0-1-2-3-12345-0000" end
-function CombatLogGetCurrentEventInfo() return 0, "", false, "", "", 0, 0, "", "", 0, 0, 0, "", 0, "" end
+function UnitGUID(unit) return _guids and _guids[unit] or "Creature-0-1-2-3-12345-0000" end
+function UnitIsUnit(a, b) return _isUnit and _isUnit[a] == true end
+function CombatLogGetCurrentEventInfo()
+  if _clog then return table.unpack(_clog) end
+  return 0, "", false, "", "", 0, 0, "", "", 0, 0, 0, "", 0, ""
+end
 '''
 
 TEST = r'''
@@ -79,6 +89,67 @@ check("stun allowed on non-interruptible cast",   Cc.InterruptOK(entry(SHOCKWAVE
 _castName = nil; _ni = nil; _castSid = nil
 _now = 1006
 check("nothing while the target is not casting", Cc.InterruptOK(entry(PUMMEL)), false)
+
+-- 7. Pummel timing: a cast only in its last 1.25 s; a channel from 0.25 s in
+_names = { target = "Mob D" }
+C_Spell.GetSpellCooldown = function() return { startTime = 0, duration = 0, isActive = false } end
+_castName = "Long Cast"; _castSid = 444; _ni = false; _chanName = nil
+_now = 2000; _castStartMs = 2000 * 1000; _castEndMs = 2003 * 1000   -- 3 s left
+check("pummel held early in a 3 s cast", Cc.InterruptOK(entry(PUMMEL)), false)
+_now = 2002; _castEndMs = 2003 * 1000                               -- 1 s left
+check("pummel allowed with 1 s left", Cc.InterruptOK(entry(PUMMEL)), true)
+_now = 2001.8; _castEndMs = 2003 * 1000                             -- 1.2 s left
+check("pummel allowed with 1.2 s left", Cc.InterruptOK(entry(PUMMEL)), true)
+_now = 2001.5; _castEndMs = 2003 * 1000                             -- 1.5 s left
+check("pummel held with 1.5 s left", Cc.InterruptOK(entry(PUMMEL)), false)
+
+_castName = nil; _chanName = "Drain Life"; _chanStartMs = 3000 * 1000; _chanEndMs = 3005 * 1000
+_now = 3000.1
+check("pummel held 0.1 s into a channel", Cc.InterruptOK(entry(PUMMEL)), false)
+_now = 3000.4
+check("pummel allowed 0.4 s into a channel", Cc.InterruptOK(entry(PUMMEL)), true)
+_now = 3001.0
+check("pummel allowed late in a channel (no 1.25 s limit)", Cc.InterruptOK(entry(PUMMEL)), true)
+_chanName = nil; _chanStartMs = nil; _chanEndMs = nil
+
+-- 8. Spell Reflect: an enemy's single-target spell on me landing within 0.5 s
+_guids = { player = "Player-1-0000", target = "Creature-0-1-2-3-12345-777" }
+_names = { target = "Mob E" }
+_now = 4000
+_castName = "Shadow Bolt"; _castSid = 555; _ni = false
+_castStartMs = 4000 * 1000; _castEndMs = 4000.4 * 1000               -- lands in 0.4 s
+_isUnit = { targettarget = true }
+check("reflect true: target casting at me, 0.4 s left", Cc.SpellReflectOK(), true)
+_castEndMs = 4001.0 * 1000                                          -- 1.0 s left
+_now = 4000.1
+check("reflect false: 0.9 s left", Cc.SpellReflectOK(), false)
+_now = 4000; _castEndMs = 4000.4 * 1000
+_isUnit = {}                                                        -- targettarget not resolved
+_clog = { 0, "SPELL_CAST_START", false, "Creature-0-1-2-3-12345-777", "Mob E", 0, 0,
+          "Player-1-0000", "Sophie", 0, 0, 555, "Shadow Bolt", 1 }
+_frame:OnEvent("COMBAT_LOG_EVENT_UNFILTERED")
+check("reflect true via combat log dest", Cc.SpellReflectOK(), true)
+_clog = { 0, "SPELL_CAST_START", false, "Creature-0-1-2-3-12345-777", "Mob E", 0, 0,
+          "Creature-0-1-2-3-12345-888", "Other", 0, 0, 555, "Shadow Bolt", 1 }
+Cc.castDest = {}
+_frame:OnEvent("COMBAT_LOG_EVENT_UNFILTERED")
+check("reflect false when the cast is aimed at someone else", Cc.SpellReflectOK(), false)
+_chanName = "Mind Flay"; _chanStartMs = 4000 * 1000; _chanEndMs = 4000.3 * 1000
+_castName = nil
+_clog = { 0, "SPELL_CAST_START", false, "Creature-0-1-2-3-12345-777", "Mob E", 0, 0,
+          "Player-1-0000", "Sophie", 0, 0, 556, "Mind Flay", 1 }
+_frame:OnEvent("COMBAT_LOG_EVENT_UNFILTERED")
+check("reflect true for a channel on me", Cc.SpellReflectOK(), true)
+_chanName = nil
+
+-- 9. the spellReflect condition
+check("spellReflect condition registered", SS.Rotation.COND["spellReflect"] ~= nil, true)
+_castName = "Shadow Bolt"; _castEndMs = 4000.4 * 1000; _now = 4000
+_isUnit = { targettarget = true }
+check("EvalCond spellReflect true", SS.Rotation.EvalCond({}, { type = "spellReflect" }), true)
+_castEndMs = 4010 * 1000
+check("EvalCond spellReflect false", SS.Rotation.EvalCond({}, { type = "spellReflect" }), false)
+_castName = nil
 '''
 
 FAILS = 0

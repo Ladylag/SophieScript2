@@ -468,6 +468,32 @@ Shield Charge if off cooldown and in range, else Charge.  Cooldown is
 the editor if E should also auto-charge out of combat.  `tools/etest.py`
 covers the logic, the condition, the entry and the macro setup in CI.
 
+### Pummel timing and Spell Reflect (Cc.lua)
+
+Pummel (6552) is only pressed in the right part of the cast
+(`Cc.PummelTimingOK`, applied in `Cc.InterruptOK` only when the entry's spell
+is Pummel, so Shockwave / Storm Bolt are unaffected):
+
+* **cast** (`UnitCastingInfo`): only in the last **1.25 s** --
+  `endsAt - now <= 1.25`;
+* **channel** (`UnitChannelInfo`): only from **0.25 s** after it starts --
+  `now - startedAt >= 0.25`, with no upper limit.
+
+`startedAt` / `endsAt` come from `startTimeMs` / `endTimeMs` on the GetTime()
+clock.  If the game hands them over secret in combat (`nil`), the timing check
+passes (Pummel fires as before) and `/ss cc` says `cast times SECRET/unknown`.
+
+The **`spellReflect`** condition ("Incoming spell 0.5s", put it on Spell
+Reflect) is `Cc.SpellReflectOK()`: true when an attackable living enemy around
+the player (target or nameplate) is casting/channelling a spell **aimed at the
+player** whose cast ends within **0.5 s** (`Cc.REFLECT_WINDOW`).  The target of
+a cast is not in `UnitCastingInfo`, so it comes from two places: the combat
+log's `SPELL_CAST_START` destination GUID (recorded per caster GUID in
+`Cc.castDest`, 15 s window) and, as a fallback, the caster's own target
+(`UnitIsUnit(unit .. "target", "player")`).  An AoE cast has no destination
+GUID, so it does not trigger the condition.  `/ss cc` prints both the Pummel
+timing and the reflect state.  `tools/cctest.py` covers all of it.
+
 ### Duplicate entries and the ability pool
 
 * A spell can appear on the list more than once with different conditions:
