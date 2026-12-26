@@ -43,6 +43,9 @@ R.CONDS = {
 	{ id = "inRange",      label = "Target in range" },
 	{ id = "auraPlayer",   label = "You have",         kind = "spell" },
 	{ id = "noAuraPlayer", label = "You don't have",   kind = "spell" },
+	-- a living party/raid member within 40 yards (not the player) lacks the
+	-- aura: for Battle Shout, so it is refreshed when someone is missing it
+	{ id = "auraMissingParty", label = "Party member missing", kind = "spell" },
 	{ id = "auraTarget",   label = "Target has",       kind = "spell" },
 	{ id = "noAuraTarget", label = "Target doesn't have", kind = "spell" },
 	{ id = "enemiesMin",   label = "At least N enemies", kind = "num", min = 1, max = 10, default = 2 },
@@ -496,6 +499,7 @@ function R.EvalCond(e, c)
 	elseif t == "inRange" then return R.InRange(e)
 	elseif t == "auraPlayer" then return C.Aura(c.spell or 0)
 	elseif t == "noAuraPlayer" then return not C.Aura(c.spell or 0)
+	elseif t == "auraMissingParty" then return C.PartyMissingAura(c.spell or 0)
 	elseif t == "auraTarget" then return C.AuraOnUnit("target", c.spell or 0)
 	elseif t == "noAuraTarget" then return not C.AuraOnUnit("target", c.spell or 0)
 	elseif t == "castingInterruptible" then

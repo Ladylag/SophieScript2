@@ -210,7 +210,15 @@ Nameplates are sorted attackable-first, so `np1..npN` are the enemies.
 | castRecently | addon | seconds |
 | hpBelow, hpAbove, rageAtLeast, rageBelow | **reader** | N (hp %, rage) |
 | auraExpiresSoon | **reader** | spell ID + N seconds (kind `spellnum`) |
+| auraMissingParty | addon | spell ID (`Conditions.PartyMissingAura`) |
 | castingInterruptible | addon | - (see `Cc.lua`) |
+
+`auraMissingParty` ("Party member missing") is true when any living party or
+raid member within 40 yards other than the player lacks the aura -- for Battle
+Shout, so it is refreshed when someone in the group is missing it.  It walks
+`party1..4` and `raid1..40` (deduplicated), skips the dead, uses
+`UnitInRange(unit)` as the 40-yard check (an unreadable check counts as in
+range) and `C.AuraOnUnit(unit, spellID)` for the aura.
 
 All conditions on an entry must be true (AND). `R.ReaderParams(entry)` folds the
 reader-side conditions into the four beacon channels per entry (strictest

@@ -24,6 +24,7 @@ def check(name, got, want):
 LUA = r'''
 -- stubbed WoW API ----------------------------------------------------------
 unitExists, dead, friend, cdOn, usable, rangeOk = {}, {}, {}, {}, {}, {}
+inRange, auras = {}, {}
 C_Spell = {
   IsSpellInRange = function(sid, u) return rangeOk[sid] ~= false end,
   IsSpellUsable = function(sid) return usable[sid] ~= false, false end,
@@ -36,6 +37,15 @@ C_SpellBook = { IsSpellKnown = function(sid) return true end }
 function UnitExists(u) return unitExists[u] == true end
 function UnitIsDead(u) return dead[u] == true end
 function UnitIsGhost(u) return false end
+function UnitIsUnit(a, b) return a == b end
+function UnitInRange(u) return inRange[u] ~= false end
+C_UnitAuras = {
+  GetAuraDataByIndex = function(u, i)
+    local list = auras[u]
+    if not list or not list[i] then return nil end
+    return { spellId = list[i] }
+  end,
+}
 function UnitIsFriend(a, b) return friend[b] == true end
 function UnitCanAttack(a, b) return friend[b] ~= true end
 function UnitAffectingCombat() return true end
@@ -83,6 +93,7 @@ TEST_ELOGIC = r'''
 local C = SS.C
 local function reset()
   unitExists, dead, friend, cdOn, usable, rangeOk = {}, {}, {}, {}, {}, {}
+  inRange, auras = {}, {}
 end
 local out = {}
 local function t(name, want)
@@ -142,6 +153,33 @@ out[#out + 1] = (has and "ok " or "FAIL ") .. "E entry has the eTarget condition
 SS.Rotation.Rebuild()
 local trig = SS.Triggers[1]
 out[#out + 1] = (trig and trig.Key == "E" and "ok " or "FAIL ") .. "trigger carries Key=E"
+
+-- party-missing aura condition (Battle Shout)
+SS.Spells.BattleShout = 6673
+reset()
+unitExists.player, unitExists.party1 = true, true
+auras.player = { 6673 }
+auras.party1 = {}
+local function missing() return SS.Rotation.EvalCond({}, { type = "auraMissingParty", spell = 6673 }) end
+out[#out + 1] = (SS.Rotation.COND["auraMissingParty"] ~= nil and "ok " or "FAIL ") .. "auraMissingParty condition registered"
+out[#out + 1] = (missing() == true and "ok " or "FAIL ") .. "party1 missing battle shout -> true"
+auras.party1 = { 6673 }
+out[#out + 1] = (missing() == false and "ok " or "FAIL ") .. "party1 has it -> false"
+auras.party1 = {}
+inRange.party1 = false
+out[#out + 1] = (missing() == false and "ok " or "FAIL ") .. "party1 out of range -> false"
+inRange.party1 = nil
+auras.party1 = { 6673 }
+dead.party1 = true
+out[#out + 1] = (missing() == false and "ok " or "FAIL ") .. "dead party1 ignored"
+dead.party1 = nil
+unitExists.party2 = true; auras.party2 = {}
+out[#out + 1] = (missing() == true and "ok " or "FAIL ") .. "party2 missing -> true"
+auras.party2 = { 6673 }
+unitExists.raid1 = true; auras.raid1 = {}
+out[#out + 1] = (missing() == true and "ok " or "FAIL ") .. "raid1 missing -> true"
+auras.raid1 = { 6673 }
+out[#out + 1] = (missing() == false and "ok " or "FAIL ") .. "everyone has it -> false"
 
 return table.concat(out, "\n")
 '''

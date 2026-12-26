@@ -121,6 +121,33 @@ function C.AuraOnUnit(unit, spellID)
 	return false
 end
 
+-- True when any living party or raid member within 40 yards (other than the
+-- player) does not have the aura.  Used for Battle Shout so it is refreshed
+-- when a group member is missing it.  UnitInRange is the party/raid 40-yard
+-- check; if it cannot be read the member counts as in range.
+function C.PartyMissingAura(spellID)
+	if not spellID or spellID == 0 then return false end
+	local seen = {}
+	local function missing(unit)
+		if seen[unit] then return false end
+		seen[unit] = true
+		local ok, ex = pcall(UnitExists, unit)
+		if not ok or ex ~= true then return false end
+		local okS, same = pcall(UnitIsUnit, unit, "player")
+		if okS and same == true then return false end
+		local okD, dead = pcall(UnitIsDead, unit)
+		if okD and dead == true then return false end
+		local okG, ghost = pcall(UnitIsGhost, unit)
+		if okG and ghost == true then return false end
+		local okR, r = pcall(UnitInRange, unit)
+		if okR and r ~= true then return false end
+		return not C.AuraOnUnit(unit, spellID)
+	end
+	for i = 1, 4 do if missing("party" .. i) then return true end end
+	for i = 1, 40 do if missing("raid" .. i) then return true end end
+	return false
+end
+
 -- Number of attackable, living nameplates (plain: built from UnitCanAttack /
 -- UnitIsDead).  Same list the beacon publishes as enemyCount.
 function C.EnemyCount()
