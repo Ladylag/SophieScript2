@@ -835,6 +835,9 @@ def snapshot(state, chosen, presses, last_press):
         "auraIds": {str(i): int(round(state.get(f"auraId{i}") or 0))
                     for i in range(1, N_TRIGGERS + 1) if n(f"auraId{i}")},
         "hasAuras": [i for i in range(1, N_TRIGGERS + 1) if n(f"hasAura{i}")],
+        # entries whose addon-side conditions pass right now (mask bits)
+        "eligible": [i for i in range(1, N_TRIGGERS + 1)
+                     if n("mask") & (1 << (i - 1))],
         "enemyCount": n("enemyCount"), "nameplateCount": n("nameplateCount"),
         "petCount": n("petCount"), "mask": n("mask"),
         "plates": plates,
