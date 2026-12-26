@@ -464,17 +464,19 @@ taken over once (`SS.db.eBound`); after that a manual rebind is respected and
 the binding is only repaired when E is free.  Intervene = 3411, Shield Charge
 = 385952, Charge = 100.
 
-The rotation presses E through a one-time entry added by
-`Rotation.EnsureEEntry()` -- kind `key`, key `E`, name "E: Intervene / Charge",
-conditions `inCombat` + `eTarget` (appended last, so it fires in GCD gaps and
-when nothing else is eligible).  The `eTarget` condition (`Conditions.ELogic`)
-is true only when the cast that E would make can actually land: mouseover if
-living else target; friendly -> Intervene off cooldown and in range; enemy ->
-Shield Charge if off cooldown and in range, else Charge.  Cooldown is
+**E is manual** (Sophie, 2026-12-26: the rotation was charging on its own):
+the reader does not press E, so E only does something when the player presses
+it and the macro runs.  The "E: Intervene / Charge" rotation entry (kind
+`key`, key `E`, conditions `inCombat` + `eTarget`) that an earlier build added
+is switched off once by `Rotation.MigrateEEntry()` (`SS.db.eEntryOff`); it can
+be deleted in `/ss edit`, or re-enabled there to have the rotation press E
+automatically again.  The `eTarget` condition (`Conditions.ELogic`) is true
+only when the cast E would make can actually land: mouseover if living else
+target; friendly -> Intervene off cooldown and in range; enemy -> Shield
+Charge if off cooldown and in range, else Charge.  Cooldown is
 `C_Spell.GetSpellCooldown(...).isActive` (plain in combat), because
-`IsSpellUsable` ignores cooldowns in 12.x.  Remove the `inCombat` condition in
-the editor if E should also auto-charge out of combat.  `tools/etest.py`
-covers the logic, the condition, the entry and the macro setup in CI.
+`IsSpellUsable` ignores cooldowns in 12.x.  `tools/etest.py` covers the logic,
+the condition, the migration and the macro setup in CI.
 
 ### Pummel timing and Spell Reflect (Cc.lua)
 

@@ -140,16 +140,16 @@ reset()
 local ev2 = SS.Rotation.EvalCond({}, { type = "eTarget" })
 out[#out + 1] = (ev2 == false and "ok " or "FAIL ") .. "EvalCond eTarget false with no units"
 
--- the E entry is added once
-SS.db = { rotations = { { name = "t", entries = {} } }, active = 1, nextId = 10 }
-local added = SS.Rotation.EnsureEEntry()
-local again = SS.Rotation.EnsureEEntry()
+-- the E button is manual: an earlier auto-press E entry is switched off once
+SS.db = { rotations = { { name = "t", entries = {
+  { id = 1, kind = "key", key = "E", name = "E: Intervene / Charge", enabled = true,
+    conds = { { type = "eTarget" } } } } } }, active = 1, nextId = 10 }
+reset(); unitExists.target = true; friend.target = false   -- E would otherwise be eligible
+local off = SS.Rotation.MigrateEEntry()
+local again = SS.Rotation.MigrateEEntry()
 local e = SS.db.rotations[1].entries[1]
-out[#out + 1] = (added == true and again == false and "ok " or "FAIL ") .. "EnsureEEntry adds once"
-out[#out + 1] = (e and e.kind == "key" and e.key == "E" and "ok " or "FAIL ") .. "E entry is a fixed key entry"
-local has = false
-for _, c in ipairs(e and e.conds or {}) do if c.type == "eTarget" then has = true end end
-out[#out + 1] = (has and "ok " or "FAIL ") .. "E entry has the eTarget condition"
+out[#out + 1] = (off == true and again == false and e.enabled == false and "ok " or "FAIL ") .. "MigrateEEntry switches the auto E entry off once"
+out[#out + 1] = (SS.Rotation.EvalEntry(e) == false and "ok " or "FAIL ") .. "disabled E entry is never eligible"
 SS.Rotation.Rebuild()
 local trig = SS.Triggers[1]
 out[#out + 1] = (trig and trig.Key == "E" and "ok " or "FAIL ") .. "trigger carries Key=E"

@@ -385,22 +385,24 @@ function R.Changed()
 	if SS.Panel and SS.Panel.Refresh then SS.Panel:Refresh() end
 end
 
--- The E button: a fixed-key entry for key E with the "E: intervene / charge"
--- condition.  Added once to the active rotation if no E entry exists yet.
-function R.EnsureEEntry()
+-- The E button is MANUAL (Sophie, 2026-12-26): E is bound to the SS2_E macro,
+-- so pressing E yourself always picks Intervene / Shield Charge / Charge.  The
+-- reader must not press E on its own.  An "E" rotation entry added earlier is
+-- switched off once (it can be re-enabled in /ss edit if auto-charging is
+-- wanted again).
+function R.MigrateEEntry()
+	if SS.db.eEntryOff then return false end
+	SS.db.eEntryOff = true
 	local rot = R.Active()
-	if not rot then return false end
-	rot.entries = rot.entries or {}
+	if not rot or not rot.entries then return false end
 	for _, e in ipairs(rot.entries) do
-		if e.kind == "key" and tostring(e.key or ""):upper() == "E" then return false end
+		if e.kind == "key" and tostring(e.key or ""):upper() == "E" then
+			if e.enabled == false then return false end
+			e.enabled = false
+			return true
+		end
 	end
-	local e = R.NewEntry("key", {
-		key = "E",
-		name = "E: Intervene / Charge",
-		conds = { { type = "inCombat" }, { type = "eTarget" } },
-	})
-	rot.entries[#rot.entries + 1] = e
-	return true
+	return false
 end
 
 -- entry text helpers --------------------------------------------------------

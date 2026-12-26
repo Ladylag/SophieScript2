@@ -110,8 +110,8 @@ f:SetScript("OnEvent", function(self, event, ...)
 		SS.Bridge:Init()
 		if SS.Beacon then SS.Beacon:Init() end
 		if SS.Rotation then
-			-- the E button (intervene / shield charge / charge) is added once
-			if SS.Rotation.EnsureEEntry and SS.Rotation.EnsureEEntry() then
+			-- the E button is manual: switch off an earlier auto-press E entry
+			if SS.Rotation.MigrateEEntry and SS.Rotation.MigrateEEntry() then
 				SS.Rotation.Changed()
 			end
 			SS.Rotation.Rebuild()
