@@ -284,7 +284,12 @@ function SS.WhyReport(reason, quiet)
 			msg("why report captured (" .. tostring(reason) .. ") -> /reload to save it")
 		end
 	end
-	add("── why (" .. tostring(reason or "manual") .. ") " .. date("%H:%M:%S") .. " inCombat=" .. tostring(InCombatLockdown()) .. " ──")
+	local okLv, lvl = pcall(UnitLevel, "player")
+	local okSp, spec = pcall(GetSpecialization)
+	add("── why (" .. tostring(reason or "manual") .. ") " .. date("%H:%M:%S")
+		.. " inCombat=" .. tostring(InCombatLockdown())
+		.. " level=" .. tostring(okLv and lvl or "?")
+		.. " spec=" .. tostring(okSp and spec or "?") .. " ──")
 	if not rot then add("no rotation"); flush(); return lines end
 	for i, e in ipairs(rot.entries) do
 		if i > R.MAX then break end
