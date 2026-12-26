@@ -60,6 +60,10 @@ R.CONDS = {
 	-- for a stun entry (Shockwave / Storm Bolt) the mob must not be CC immune
 	-- and Pummel must be on cooldown
 	{ id = "castingInterruptible", label = "Casting interruptible spell" },
+	-- the E button (Conditions.ELogic): mouseover/target friendly ->
+	-- Intervene, enemy -> Shield Charge, else Charge.  True only when that
+	-- cast would land, so the entry is pressed exactly when E does something
+	{ id = "eTarget", label = "E: intervene / charge" },
 }
 R.COND = {}
 for _, c in ipairs(R.CONDS) do R.COND[c.id] = c end
@@ -380,6 +384,24 @@ function R.Changed()
 	if SS.Panel and SS.Panel.Refresh then SS.Panel:Refresh() end
 end
 
+-- The E button: a fixed-key entry for key E with the "E: intervene / charge"
+-- condition.  Added once to the active rotation if no E entry exists yet.
+function R.EnsureEEntry()
+	local rot = R.Active()
+	if not rot then return false end
+	rot.entries = rot.entries or {}
+	for _, e in ipairs(rot.entries) do
+		if e.kind == "key" and tostring(e.key or ""):upper() == "E" then return false end
+	end
+	local e = R.NewEntry("key", {
+		key = "E",
+		name = "E: Intervene / Charge",
+		conds = { { type = "inCombat" }, { type = "eTarget" } },
+	})
+	rot.entries[#rot.entries + 1] = e
+	return true
+end
+
 -- entry text helpers --------------------------------------------------------
 
 function R.KindLabel(e)
@@ -481,6 +503,10 @@ function R.EvalCond(e, c)
 	elseif t == "castingInterruptible" then
 		if not SS.Cc then return false end
 		local ok, res = pcall(SS.Cc.InterruptOK, e)
+		return ok and res == true
+	elseif t == "eTarget" then
+		if not C.ELogic then return false end
+		local ok, res = pcall(C.ELogic)
 		return ok and res == true
 	elseif t == "enemiesMin" then return C.EnemyCount() >= (c.n or 1)
 	elseif t == "castRecently" then

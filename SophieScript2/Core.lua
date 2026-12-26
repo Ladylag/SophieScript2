@@ -61,6 +61,7 @@ local function OnUpdate(self, elapsed)
 	acc = 0
 	if SS.rebindPending and not InCombatLockdown() and SS.Bridge and SS.Bridge.ReadBindings then
 		SS.rebindPending = false
+		if SS.Bridge.SetupEMacro then SS.Bridge:SetupEMacro() end
 		SS.Bridge:ReadBindings(true)
 		SS.LastBind = GetTime()
 		if SS.debug then log("bindings re-read") end
@@ -108,8 +109,16 @@ f:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "PLAYER_LOGIN" then
 		SS.Bridge:Init()
 		if SS.Beacon then SS.Beacon:Init() end
-		if SS.Rotation then SS.Rotation.Rebuild() end
+		if SS.Rotation then
+			-- the E button (intervene / shield charge / charge) is added once
+			if SS.Rotation.EnsureEEntry and SS.Rotation.EnsureEEntry() then
+				SS.Rotation.Changed()
+			end
+			SS.Rotation.Rebuild()
+		end
 		if not InCombatLockdown() then
+			-- SS2_E macro + E bound to it (the E button's logic)
+			if SS.Bridge.SetupEMacro then SS.Bridge:SetupEMacro() end
 			SS.Bridge:ReadBindings(true)
 			-- backtick = rotation on/off.  Bindings.xml gives it as the
 			-- default key; this covers a key that is currently unbound.
@@ -131,6 +140,7 @@ f:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		-- Rebinding only works out of combat; refresh after every fight.
 		SS.rebindPending = false
+		if SS.Bridge.SetupEMacro then SS.Bridge:SetupEMacro() end
 		SS.Bridge:ReadBindings(true)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		local unit, castGUID, spellID = ...

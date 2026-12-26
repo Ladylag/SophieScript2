@@ -144,6 +144,17 @@ def check_aura():
     return rc == 0
 
 
+def check_e():
+    """The E button logic (tools/etest.py)."""
+    cmd = [UV, "run", "--with", "lupa", "python", os.path.join(TOOLS, "etest.py")]
+    rc, out = run(cmd)
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    log("e", lines[-1] if lines else "(no output)")
+    if rc != 0:
+        fail("e", "E button test failed: " + " | ".join(l for l in lines if l.startswith("FAIL"))[:400])
+    return rc == 0
+
+
 def check_py():
     import py_compile
     ok = True
@@ -252,6 +263,7 @@ def main():
     check_bind()
     check_cc()
     check_aura()
+    check_e()
     check_py()
     if wow_running():
         beacon_selftest()

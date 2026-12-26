@@ -16,6 +16,7 @@ SS.Spells = {
 	Taunt             = 355,
 	Pummel            = 6552,
 	Charge            = 100,
+	Intervene         = 3411,
 	Execute           = 163201,
 	Slam              = 1464,
 	HeroicThrow       = 57755,

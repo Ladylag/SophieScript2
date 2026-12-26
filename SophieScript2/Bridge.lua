@@ -308,6 +308,51 @@ function Br:BindAll()
 	return true, bound, failed
 end
 
+-- The E button: a macro that picks the spell by mouseover/target and binds
+-- it to key E (see Conditions.ELogic for the matching condition).
+--   friendly -> Intervene, enemy -> Shield Charge, else Charge
+-- CreateMacro / EditMacro only work out of combat.
+Br.E_KEY = "E"
+Br.E_MACRO = "SS2_E"
+Br.E_MACRO_BODY = "#showtooltip Intervene\n"
+	.. "/cast [@mouseover,help,nodead][@target,help,nodead] Intervene\n"
+	.. "/cast [@mouseover,harm,nodead][@target,harm,nodead] Shield Charge\n"
+	.. "/cast [@mouseover,harm,nodead][@target,harm,nodead] Charge"
+
+-- Make sure the SS2_E macro exists with the right body and that E is bound to
+-- it.  E is taken over once (SS.db.eBound); afterwards the binding is only
+-- repaired when the macro has no key at all or E is free, so a manual rebind
+-- by the player is respected.
+function Br:SetupEMacro()
+	if InCombatLockdown() then return false, "in combat" end
+	local name = self.E_MACRO
+	local body = self.E_MACRO_BODY
+	local okI, idx = pcall(GetMacroIndexByName, name)
+	if not okI then idx = 0 end
+	if not idx or idx == 0 then
+		local okC, newIdx = pcall(CreateMacro, name, 134400, body, false)
+		if not okC or not newIdx or newIdx == 0 then return false, "macro not created" end
+	else
+		local okG, _, _, cur = pcall(GetMacroInfo, idx)
+		if okG and cur ~= body then
+			pcall(EditMacro, idx, nil, nil, body)
+		end
+	end
+	local bs = "MACRO " .. name
+	local curKey = GetBindingKey(bs)
+	if curKey ~= self.E_KEY then
+		local okA, act = pcall(GetBindingAction, self.E_KEY)
+		local eFree = okA and (act == nil or act == "")
+		if SS.db and (not SS.db.eBound or eFree) then
+			pcall(SetBinding, self.E_KEY, bs)
+			if SS.db then SS.db.eBound = true end
+			pcall(SaveBindings, 2)
+		end
+	end
+	self.eMacroOK = true
+	return true
+end
+
 -- Report the key each trigger will actually be pressed with (for /ss bindings).
 function Br:BindingReport()
 	local out = {}

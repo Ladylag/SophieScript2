@@ -423,6 +423,38 @@ cc.notInterruptible[spellID] = true
   cast as a must-interrupt spell, `/ss bad <spellID>`, `/ss bad list`,
   `/ss bad clear`.
 
+### The E button (intervene / shield charge / charge)
+
+Key **E** runs one macro, `SS2_E`, created and bound by
+`Bridge:SetupEMacro()` (out of combat only -- `CreateMacro` / `EditMacro` are
+restricted; called on login, on `PLAYER_REGEN_ENABLED` and when bindings
+change):
+
+```
+#showtooltip Intervene
+/cast [@mouseover,help,nodead][@target,help,nodead] Intervene
+/cast [@mouseover,harm,nodead][@target,harm,nodead] Shield Charge
+/cast [@mouseover,harm,nodead][@target,harm,nodead] Charge
+```
+
+So E itself always does: mouseover if there is one, else the target; friendly
+-> Intervene; enemy -> Shield Charge while off cooldown, else Charge.  E is
+taken over once (`SS.db.eBound`); after that a manual rebind is respected and
+the binding is only repaired when E is free.  Intervene = 3411, Shield Charge
+= 385952, Charge = 100.
+
+The rotation presses E through a one-time entry added by
+`Rotation.EnsureEEntry()` -- kind `key`, key `E`, name "E: Intervene / Charge",
+conditions `inCombat` + `eTarget` (appended last, so it fires in GCD gaps and
+when nothing else is eligible).  The `eTarget` condition (`Conditions.ELogic`)
+is true only when the cast that E would make can actually land: mouseover if
+living else target; friendly -> Intervene off cooldown and in range; enemy ->
+Shield Charge if off cooldown and in range, else Charge.  Cooldown is
+`C_Spell.GetSpellCooldown(...).isActive` (plain in combat), because
+`IsSpellUsable` ignores cooldowns in 12.x.  Remove the `inCombat` condition in
+the editor if E should also auto-charge out of combat.  `tools/etest.py`
+covers the logic, the condition, the entry and the macro setup in CI.
+
 ### Duplicate entries and the ability pool
 
 * A spell can appear on the list more than once with different conditions:

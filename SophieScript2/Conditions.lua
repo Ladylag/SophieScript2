@@ -171,3 +171,60 @@ function C.SpellInRange(spellID, unit)
 	if isSecret(r) then return nil end
 	return r
 end
+
+-- True when the unit exists and is not dead (plain booleans).
+function C.UnitAlive(unit)
+	local ok, ex = pcall(UnitExists, unit)
+	if not ok or ex ~= true then return false end
+	local okD, dead = pcall(UnitIsDead, unit)
+	if okD and dead == true then return false end
+	local okG, ghost = pcall(UnitIsGhost, unit)
+	if okG and ghost == true then return false end
+	return true
+end
+
+-- True when the spell is on cooldown right now.  C_Spell.GetSpellCooldown's
+-- isActive is a plain boolean even in combat (the times are secret).
+-- C_Spell.IsSpellUsable ignores cooldowns in 12.x, so this is the check.
+function C.OnCooldown(spellID)
+	if not spellID or spellID == 0 then return false end
+	local ok, cd = pcall(C_Spell.GetSpellCooldown, spellID)
+	if not ok or type(cd) ~= "table" then return false end
+	local act = cd.isActive
+	if act == nil or isSecret(act) then return false end
+	return act == true
+end
+
+-- The "E" button logic (E is bound to the SS2_E macro, Bridge.SetupEMacro):
+--   the mouseover if there is a living one, otherwise the target
+--   friendly  -> Intervene
+--   enemy     -> Shield Charge while it is off cooldown, else Charge
+-- True only when that cast would work now (off cooldown and in range), so
+-- the reader presses E only when it will actually land.
+function C.ELogic()
+	local S = SS.Spells or {}
+	local unit
+	if C.UnitAlive("mouseover") then unit = "mouseover"
+	elseif C.UnitAlive("target") then unit = "target" end
+	if not unit then return false end
+	local okF, friend = pcall(UnitIsFriend, "player", unit)
+	local friendly = okF and friend == true
+	if not friendly then
+		local okC, can = pcall(UnitCanAttack, "player", unit)
+		if not (okC and can == true) then return false end
+	end
+	if friendly then
+		local sid = S.Intervene
+		if not sid or C.OnCooldown(sid) or not C.Usable(sid) then return false end
+		return C.SpellInRange(sid, unit) ~= false
+	end
+	local sc = S.ShieldCharge
+	if sc and not C.OnCooldown(sc) and C.Usable(sc) then
+		return C.SpellInRange(sc, unit) ~= false
+	end
+	local ch = S.Charge
+	if ch and not C.OnCooldown(ch) and C.Usable(ch) then
+		return C.SpellInRange(ch, unit) ~= false
+	end
+	return false
+end
