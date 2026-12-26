@@ -434,6 +434,21 @@ PATH runs the pyenv shim). The reader needs only the standard library.
   single-threaded on the Gaming PC, which looked like "stopped pressing"
   (found 2026-12-25); it is now ~8 s on VRQUEEN with the threaded scan and the
   log line reports the duration ("rescan: 308/308 channels in 8.2s").
+* `WowMem.regions_list()` caches the memory map, so `Beacons.locate()` now
+  calls `regions_list(refresh=True)` every time. When WoW restarts while the
+  reader is running, the reattach happens seconds after the new process starts,
+  when its map is only the first few MB; every rescan after that walked the
+  stale little list, took 0.4 s and found 2-3 of 308 channels (found
+  2026-12-25 22:06: WoW restarted at 22:06:39, the reader reattached at
+  22:06:41 and was blind until it was restarted).
+* Scan state for the remote panel: `SCAN_INFO` (state starting / ok / scanning
+  / stale / lost, channels found, anchor_ok, hits, last_secs, rescans, clock)
+  is published in every status as `scan`, shown as a coloured banner at the top
+  of the status page (`tools/status_server.py`) and as the first line of
+  `/latest`. The in-game panel cannot see the reader (the reader never writes
+  to Wow.exe), so it shows the reader's liveness from the addon's own
+  UNIT_SPELLCAST_SUCCEEDED events instead ("reader: pressing (last cast 0.4s
+  ago)" / "no cast for 12s"), using `SS.LastCast` set in Core.lua.
 * `scriptErrors` is on in the test client; the tutorial quest "Warming Up" is
   ready for turn-in and the tutorial step is "Open your Spellbook and find
   Charge".
