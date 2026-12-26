@@ -110,6 +110,18 @@ def check_channels():
     return rc == 0
 
 
+def check_bind():
+    """An entry whose spell is on no action bar still gets a key bound
+    (SPELL <name> -> a free F-key); see tools/bindtest.py."""
+    cmd = [UV, "run", "--with", "lupa", "python", os.path.join(TOOLS, "bindtest.py")]
+    rc, out = run(cmd)
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    log("bind", lines[-1] if lines else "(no output)")
+    if rc != 0:
+        fail("bind", "auto-binding test failed: " + " | ".join(lines[:6]))
+    return rc == 0
+
+
 def check_py():
     import py_compile
     ok = True
@@ -215,6 +227,7 @@ def main():
                      f"({'toc updated' if changed else 'toc already current'})")
     check_lua()
     check_channels()
+    check_bind()
     check_py()
     if wow_running():
         beacon_selftest()
