@@ -438,7 +438,11 @@ function R.InRange(e)
 	local sid = e.kind == "spell" and e.spellID or (e.kind == "macro" and R.MacroSpellID(e.macro)) or nil
 	if not sid and e.kind == "item" then sid = SS.Spells and SS.Spells.Slam end
 	local r = C.SpellInRange(sid, "target")
-	if r == nil then return false end
+	if r == nil then
+		-- the spell reports no range of its own (Thunder Clap, Revenge,
+		-- Shockwave, Slam): use melee range instead of failing
+		return C.MeleeRange("target")
+	end
 	return r == true
 end
 

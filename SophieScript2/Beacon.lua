@@ -94,6 +94,9 @@ for i = 1, B.MAX do names[#names + 1] = "rageBelow" .. i end
 -- the spell ID of each entry (0 for items and plain key entries); the
 -- reader uses it to name the entry in its log / status page
 for i = 1, B.MAX do names[#names + 1] = "spell" .. i end
+-- 1 while the player is typing in a chat window: the reader holds its keys
+-- so they don't land in the text being typed
+names[#names + 1] = "chatActive"
 
 B.Channels = names
 
@@ -294,6 +297,27 @@ function B:Update()
 	for i = 1, B.AURAS_PLAYER do vals["playerAura" .. i] = pids[i] or 0 end
 
 	vals.enabled = SS.enabled and 1 or 0
+
+	-- typing in chat?  The chat edit box is only shown while a chat line is
+	-- being typed (or a channel name is being entered), so IsShown is the
+	-- signal.  ChatEdit_GetActiveWindow() returns the edit box with focus.
+	local chat = 0
+	local okW, win = pcall(ChatEdit_GetActiveWindow)
+	if okW and win then
+		local okS, shown = pcall(win.IsShown, win)
+		if not okS or shown then chat = 1 end
+	end
+	if chat == 0 then
+		for i = 1, (NUM_CHAT_WINDOWS or 10) do
+			local eb = _G["ChatFrame" .. i .. "EditBox"]
+			if eb then
+				local okS, shown = pcall(eb.IsShown, eb)
+				local okF, foc = pcall(eb.HasFocus, eb)
+				if (okS and shown) or (okF and foc) then chat = 1 break end
+			end
+		end
+	end
+	vals.chatActive = chat
 
 	-- the player's real key binding for each entry (0 = unknown; the reader
 	-- then falls back to its own F-key list)

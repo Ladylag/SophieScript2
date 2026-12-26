@@ -148,6 +148,21 @@ function C.EnemyCount()
 	return n
 end
 
+-- Melee range check for spells that report no range of their own.  In 12.x
+-- C_Spell.IsSpellInRange returns nil for self-centred / cone abilities
+-- (Thunder Clap 6343, Revenge 6572, Shockwave 46968) and even for Slam
+-- (1464), while Shield Slam / Pummel / Taunt / Impending Victory report
+-- plain true/false.  "Attack" (6603) is the universal melee-range probe;
+-- Shield Slam is the backup.  Verified in game 2026-12-25 via /ss why.
+function C.MeleeRange(unit)
+	unit = unit or "target"
+	local r = C.SpellInRange(6603, unit)
+	if r ~= nil then return r == true end
+	r = C.SpellInRange(23922, unit)
+	if r ~= nil then return r == true end
+	return false
+end
+
 -- Spell range check (spellID, unit).  nil when unknown.
 function C.SpellInRange(spellID, unit)
 	if not spellID or spellID == 0 then return nil end

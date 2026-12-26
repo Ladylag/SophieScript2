@@ -84,6 +84,9 @@ CHANNELS += [f"rageAtLeast{i}" for i in range(1, N_TRIGGERS + 1)]
 CHANNELS += [f"rageBelow{i}" for i in range(1, N_TRIGGERS + 1)]
 # spell ID of each entry (0 = item or plain key entry); used for names
 CHANNELS += [f"spell{i}" for i in range(1, N_TRIGGERS + 1)]
+# 1 while the player is typing in a chat window: hold every key so presses
+# don't land in the chat text
+CHANNELS.append("chatActive")
 
 MAGIC = 123456000
 STEP = 8
@@ -633,6 +636,12 @@ def cooldown_remaining(state, i):
     return max(0.0, st + du - now)
 
 
+def chat_active(state):
+    """True while the player is typing in a chat window (addon channel)."""
+    v = state.get("chatActive")
+    return v is not None and v >= 0.5
+
+
 def choose(state):
     """Return (index, name, key) of the entry to press, or (0, None, None)."""
     if state.get("enabled") is not None and state["enabled"] < 0.5:
@@ -767,6 +776,7 @@ def snapshot(state, chosen, presses, last_press):
                   for i in range(1, N_TRIGGERS + 1)
                   if (state.get(f"cdStart{i}") or 0) or (state.get(f"cdDur{i}") or 0)},
         "foreground": bool(wow_foreground_cached()),
+        "chat": n("chatActive"),
         # beacon scan state: starting | ok | scanning | stale | lost
         "scan": dict(SCAN_INFO),
     }
@@ -940,7 +950,9 @@ def main():
                     print(f"{now % 1000:7.2f} #{i:2d} {name:18s} key={key:9s} "
                           f"hp={_hp_pct(state):.0f}% rage={state['power']:.0f} "
                           f"enemies={state['enemyCount']:.0f} mask={int(state['mask'])}")
-                elif wow_foreground():
+                elif wow_foreground() and not chat_active(state):
+                    # (chat_active: the player is typing in a chat window, so
+                    # the key would land in their text instead of the game)
                     # only book-keeping when the key really goes out: with WoW
                     # in the background the press lockout would otherwise keep
                     # resetting and the reader would show the entry as skipped
