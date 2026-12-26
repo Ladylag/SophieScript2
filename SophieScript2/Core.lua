@@ -248,6 +248,27 @@ local function secVal(v)
 	return tostring(v)
 end
 
+-- spellbook spellIDs whose (plain, out-of-combat) name equals `name`
+local function spellbookIDsNamed(name)
+	local out = {}
+	if not name then return out end
+	local ok, numLines = pcall(C_SpellBook.GetNumSpellBookSkillLines)
+	if not ok or not numLines then return out end
+	for li = 1, numLines do
+		local okL, info = pcall(C_SpellBook.GetSpellBookSkillLineInfo, li)
+		if okL and info and not info.shouldHide then
+			for j = 0, (info.numSpellBookItems or 0) - 1 do
+				local slot = (info.itemIndexOffset or 0) + j + 1
+				local okI, item = pcall(C_SpellBook.GetSpellBookItemInfo, slot, Enum.SpellBookSpellBank.Player)
+				if okI and item and item.spellID and item.name == name then
+					out[#out + 1] = item.spellID
+				end
+			end
+		end
+	end
+	return out
+end
+
 function SS.WhyReport(reason, quiet)
 	local R = SS.Rotation
 	local rot = R and R.Active()
@@ -294,6 +315,16 @@ function SS.WhyReport(reason, quiet)
 				okK and secVal(known) or "ERR", okP and secVal(ps) or "ERR",
 				okU and secVal(u) or "ERR", okU and secVal(ins) or "-",
 				okR and secVal(rng) or "ERR", cdTxt)
+		end
+		if #fails > 0 and e.kind == "spell" then
+			local ids = spellbookIDsNamed(e.name)
+			if #ids > 0 then
+				local same = false
+				for _, sid in ipairs(ids) do if sid == e.spellID then same = true end end
+				if not same then
+					extra = extra .. " | spellbook ID for this name: " .. table.concat(ids, ",")
+				end
+			end
 		end
 		add(string.format("%2d %-20s %s%s%s", i, tostring(e.name or "?"),
 			#fails == 0 and "PASS" or ("FAIL(" .. table.concat(fails, ",") .. ")"),
