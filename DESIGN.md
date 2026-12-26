@@ -314,6 +314,16 @@ reader press nothing while the mask stayed non-zero; a backtick ON resumed.
   the right-click).  `/ss streamer` shows/hides it (`SS.db.streamer.show`),
   `/ss streamer reset` recentres it.
 
+**Streamer changes (2026-12-25, after feedback):** ~25% smaller layout
+(192 px wide, 18 px rows, 9 px fonts); no "time since cast" column (icon +
+name only); off-GCD abilities do not show a 1.5 s GCD -- they fill the bar
+instantly.  Off-GCD spells are seeded (`OFF_GCD_SEED`: Shield Block, Ignore
+Pain, Avatar, Demoralizing Shout, Shield Wall, Last Stand, Rallying Cry,
+Challenging Shout, Spell Reflection) and otherwise learned: a cast landing
+more than 0.2 s before the GCD ends proves the cast that started that GCD was
+off-GCD, so it is added to `SS.db.streamer.offGcd` and the GCD restarts on
+the new cast.
+
 **`/ss why`** (`SS.WhyReport` in `Core.lua`) exists because the mask can only
 say *that* an entry failed, not which condition.  For every entry it prints
 each condition's result (`type=Y/n/ERR`) and, for spells, the raw answers
@@ -328,12 +338,31 @@ Gaming PC.  A quiet capture runs automatically 1.5 s after
 `PLAYER_REGEN_DISABLED` (at most once per 20 s), so just fighting once records
 the in-combat answer with no command needed.
 
-Open question (2026-12-25): Thunder Clap (entry 4, spellID 6343, conds
-inCombat/usable/inRange) never entered the mask; entries 5,6,7,9,10,11,13,14
-also fail while 1,2,3,8,12,15,16,17 pass.  Since Ravager and Avatar
-(inCombat/usable/targetEnemy) fail while Demoralizing Shout (same conditions)
-passes, `usable` is the failing condition there, and entries with `inRange`
-may be failing on range.  The why report is the ground truth.
+**Answered 2026-12-25 (why report from the Gaming PC, level 70 Prot, combat):**
+`C_Spell.IsSpellInRange` returns **nil** for self-centred / cone abilities --
+Thunder Clap 6343, Revenge 6572, Shockwave 46968 -- and also for Slam 1464,
+while Shield Slam 23922, Pummel 6552, Taunt 355 and Impending Victory 202168
+return plain true/false.  `C.SpellInRange` maps nil to nil and `R.InRange`
+treated nil as out of range, so those entries could never pass `inRange`
+(the mask showed them failing even with full rage and 5 enemies).  Fix:
+`C.MeleeRange(unit)` (`Conditions.lua`) probes "Attack" (6603) and falls back
+to Shield Slam (23922); `R.InRange` uses it whenever the spell's own range
+is nil.  Thunderous Roar 384318, Ravager 228920, Avatar 107574 and Storm
+Bolt 107570 are simply not learned on that character (`known=false`,
+`IsPlayerSpell=false`) -- correct behaviour, not a bug.  Execute 163201 was
+`usable=false` at the time because the target was above execute range.
+
+### Holding keys while typing in chat
+
+The reader presses with SendInput, so a press while the chat edit box is
+open lands in the text being typed.  Channel **309 `chatActive`** (appended
+after `spell24`, 1 while typing) is set in `Beacon.lua` from
+`ChatEdit_GetActiveWindow()` (falling back to `ChatFrameNEditBox:IsShown()` /
+`HasFocus()`, plus `ChatFrameEditBox`).  `ss2reader.py` has `chat_active(state)`
+and gates the press on `wow_foreground() and not chat_active(state)`; the
+status JSON carries `"chat": 0|1` and the status panel shows
+"typing (reader holds keys)".  Adding a channel changes the count to 309 --
+both sides must be updated together (`channelcheck` enforces it).
 
 ## Deployment without Melanie (GitHub self-update)
 
