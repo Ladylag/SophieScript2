@@ -104,6 +104,9 @@ names[#names + 1] = "chatActive"
 for i = 1, B.MAX do names[#names + 1] = "auraSoon" .. i end
 for i = 1, B.MAX do names[#names + 1] = "auraExpire" .. i end
 for i = 1, B.MAX do names[#names + 1] = "auraHas" .. i end
+-- 1 while the game says the entry is on cooldown (GetSpellCooldown isActive,
+-- a plain boolean): the reader uses it to spot a reset cooldown
+for i = 1, B.MAX do names[#names + 1] = "cdActive" .. i end
 
 B.Channels = names
 
@@ -368,6 +371,7 @@ function B:Update()
 		vals["cdStart" .. i] = st
 		vals["cdDur" .. i] = du
 		B.cdActive[i] = active
+		vals["cdActive" .. i] = active and 1 or 0
 	end
 
 	-- reader-side conditions + spell ID per entry

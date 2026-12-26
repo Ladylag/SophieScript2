@@ -93,6 +93,10 @@ CHANNELS.append("chatActive")
 CHANNELS += [f"auraSoon{i}" for i in range(1, N_TRIGGERS + 1)]
 CHANNELS += [f"auraExpire{i}" for i in range(1, N_TRIGGERS + 1)]
 CHANNELS += [f"auraHas{i}" for i in range(1, N_TRIGGERS + 1)]
+# 1 while the game says entry i is on cooldown (C_Spell.GetSpellCooldown's
+# isActive, a plain boolean): lets the reader tell a cooldown RESET from a
+# cooldown still running (see track_cooldowns)
+CHANNELS += [f"cdActive{i}" for i in range(1, N_TRIGGERS + 1)]
 
 MAGIC = 123456000
 STEP = 8
@@ -622,17 +626,32 @@ def reader_conditions_ok(state, i):
 CD_EXPIRY = {}
 CD_START_TOL = 0.05
 GCD_MAX = 1.6      # a reported duration at or below this is the GCD, not a cooldown
+# Entry -> first time a "no cooldown at all" (0/0) sample was seen while a
+# remembered cooldown is still in the future.  See the reset note below.
+ZERO_SINCE = {}
+ZERO_RESET_SECS = 0.12
 
 
 def track_cooldowns(state):
-    """Fold a beacon snapshot into CD_EXPIRY (call after every read)."""
+    """Fold a beacon snapshot into CD_EXPIRY (call after every read).
+
+    A cooldown can be RESET by the game (Shield Slam's proc): the game then
+    reports no cooldown at all (startTime 0, duration 0, isActive false).
+    Keeping the remembered expiry through that is what made the reader skip
+    Shield Slam after a reset and press the next entry (Thunder Clap) for the
+    rest of the old cooldown.  So a 0/0 sample now clears the remembered
+    cooldown once the game either says isActive = false (cdActive channel) or
+    keeps saying 0/0 for ZERO_RESET_SECS -- a single odd sample is ignored.
+    """
     now = state.get("cdNow") or 0
     for i in range(1, N_TRIGGERS + 1):
         st = state.get(f"cdStart{i}") or 0
         du = state.get(f"cdDur{i}") or 0
+        act = state.get(f"cdActive{i}")
         exp = (st + du) if (st > 0 and du > 0) else 0.0
         prev = CD_EXPIRY.get(i)
         if exp > 0:
+            ZERO_SINCE.pop(i, None)
             if du <= GCD_MAX:
                 running = prev[1] if (prev and now and prev[1] > now) else 0.0
                 if running >= exp:
@@ -643,8 +662,22 @@ def track_cooldowns(state):
                 CD_EXPIRY[i] = (prev[0], max(exp, prev[1]))
             else:
                 CD_EXPIRY[i] = (st, exp)
-        elif prev and not (now and now < prev[1]):
-            CD_EXPIRY.pop(i, None)               # gone, and not still running
+        elif prev:
+            if not (now and now < prev[1]):
+                CD_EXPIRY.pop(i, None)           # gone, and not still running
+                ZERO_SINCE.pop(i, None)
+            elif act is not None and act < 0.5:
+                CD_EXPIRY.pop(i, None)           # the game says: ready (reset)
+                ZERO_SINCE.pop(i, None)
+            else:
+                t0 = ZERO_SINCE.get(i)
+                if t0 is None:
+                    ZERO_SINCE[i] = now
+                elif now - t0 >= ZERO_RESET_SECS:
+                    CD_EXPIRY.pop(i, None)       # ready for a while: a reset
+                    ZERO_SINCE.pop(i, None)
+        else:
+            ZERO_SINCE.pop(i, None)
 
 
 def cooldown_remaining(state, i):
@@ -797,6 +830,8 @@ def snapshot(state, chosen, presses, last_press):
         "cooldowns": {str(i): round(cooldown_remaining(state, i), 1)
                       for i in range(1, N_TRIGGERS + 1)
                       if cooldown_remaining(state, i) > 0.2},
+        # entries the game currently reports as on cooldown (isActive)
+        "cdActive": [i for i in range(1, N_TRIGGERS + 1) if n(f"cdActive{i}")],
         # reader-side conditions per entry (health / rage thresholds, aura expiry)
         "condRaw": {str(i): {"hpBelow": n(f"hpBelow{i}"), "hpAbove": n(f"hpAbove{i}"),
                              "rageAtLeast": n(f"rageAtLeast{i}"), "rageBelow": n(f"rageBelow{i}"),

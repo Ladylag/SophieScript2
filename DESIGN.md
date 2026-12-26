@@ -67,7 +67,7 @@ Instead the **addon** hands the numbers over through the UI:
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (381 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (405 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -515,6 +515,27 @@ timing and the reflect state.  `tools/cctest.py` covers all of it.
   (rotations are SavedVariables; `InitDB` only creates defaults when no
   rotation exists) -- the pool is how a deleted ability (e.g. Slam) comes
   back.
+
+### Reset cooldowns (Shield Slam) and the cdActive channels
+
+Shield Slam's cooldown can be reset by the game.  When it is, `GetSpellCooldown`
+reports **no cooldown at all** (startTime 0, duration 0, isActive false) --
+and while the GCD is running it reports the GCD instead.  `track_cooldowns`
+used to keep the remembered expiry whenever the reported numbers were empty
+and the old expiry was still in the future, so after a reset the reader
+skipped Shield Slam for the rest of the old cooldown and pressed the next
+entry (Thunder Clap).
+
+Now the beacon also carries **`cdActive<i>`** (1 while
+`C_Spell.GetSpellCooldown(...).isActive` is true, a plain boolean in combat;
+24 channels appended after `auraHas<i>`, **405 channels** in all), and
+`track_cooldowns` clears the remembered cooldown when the game reports 0/0 and
+either `cdActive` is 0 (ready) or 0/0 has held for `ZERO_RESET_SECS` (0.12 s) --
+a single odd sample is ignored.  During a GCD-length sample the real cooldown
+is still kept (the GCD never shrinks a running cooldown), so a reset that
+happens under a GCD is picked up as soon as the GCD ends.  `tools/cdtest.py`
+covers a plain reset, a reset under a GCD, the odd-sample guard, normal expiry
+and the GCD/no-shrink rules in CI; the status JSON now lists `cdActive`.
 
 ### Aura expiry channel count
 

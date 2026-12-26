@@ -155,6 +155,17 @@ def check_e():
     return rc == 0
 
 
+def check_cd():
+    """The reader's cooldown tracking (tools/cdtest.py)."""
+    cmd = [PYTHON, os.path.join(TOOLS, "cdtest.py")]
+    rc, out = run(cmd)
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    log("cd", lines[-1] if lines else "(no output)")
+    if rc != 0:
+        fail("cd", "cooldown tracking test failed: " + " | ".join(l for l in lines if l.startswith("FAIL"))[:400])
+    return rc == 0
+
+
 def check_py():
     import py_compile
     ok = True
@@ -264,6 +275,7 @@ def main():
     check_cc()
     check_aura()
     check_e()
+    check_cd()
     check_py()
     if wow_running():
         beacon_selftest()
