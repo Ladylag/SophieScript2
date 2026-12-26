@@ -231,12 +231,7 @@ function R.FromCursor()
 			local nm = type(a) == "string" and a or nil
 			if not nm and type(b) == "string" and not b:match("^BOOKTYPE") then nm = b end
 			if nm then
-				local ok, info = pcall(C_Spell.GetSpellInfo, nm)
-				if ok and type(info) == "table" then spellID = plain(info.spellID) end
-				if not spellID then
-					local ok2, _, _, _, _, _, _, id = pcall(GetSpellInfo, nm)
-					if ok2 then spellID = plain(id) end
-				end
+				spellID = plain(R.FindSpellID(nm))
 			end
 		end
 		if spellID then return { kind = "spell", spellID = spellID } end
@@ -561,4 +556,48 @@ function R.SetCondSpell(c, spellID)
 		local name = R.SpellInfo(spellID)
 		c.spellName = name
 	end
+end
+
+-- Spell / aura ID from whatever the player typed in the editor's spell box:
+-- a numeric ID, or a name.  C_Spell.GetSpellInfo(name) only knows castable
+-- spells, so proc auras like "Revenge!" (5302) are resolved through a name
+-- index built from SS.Spells and SS.Buffs (C_Spell.GetSpellName by ID).
+R.NameIndex = nil
+function R.BuildNameIndex()
+	local idx = {}
+	local function add(id)
+		if type(id) ~= "number" or id <= 0 then return end
+		local ok, name = pcall(C_Spell.GetSpellName, id)
+		if ok and type(name) == "string" and name ~= "" then
+			idx[name:lower()] = id
+		end
+	end
+	for _, id in pairs(SS.Spells or {}) do add(id) end
+	for _, id in pairs(SS.Buffs or {}) do add(id) end
+	R.NameIndex = idx
+	return idx
+end
+
+function R.FindSpellID(text)
+	if not text or text == "" then return nil end
+	local n = tonumber(text)
+	if n then return n end
+	local function byApi(s)
+		local ok, info = pcall(C_Spell.GetSpellInfo, s)
+		if not ok then return nil end
+		if type(info) == "table" and type(info.spellID) == "number" then return info.spellID end
+		if type(info) == "number" then return info end
+		return nil
+	end
+	local id = byApi(text)
+	if id then return id end
+	local idx = R.NameIndex or R.BuildNameIndex()
+	local key = text:lower()
+	if idx[key] then return idx[key] end
+	-- "Revenge!" typed without the punctuation, or with stray spaces
+	local bare = key:gsub("%s+", " "):gsub("[%!%?%.]+$", "")
+	if bare ~= key and idx[bare] then return idx[bare] end
+	id = byApi(bare)
+	if id then return id end
+	return nil
 end

@@ -771,17 +771,9 @@ function E.CommitCondSpell(box)
 		end
 		return
 	end
-	local id = tonumber(text)
+	local id = R.FindSpellID(text)
 	if not id then
-		local ok, info = pcall(C_Spell.GetSpellInfo, text)
-		if ok and type(info) == "table" and type(info.spellID) == "number" then id = info.spellID end
-		if not id then
-			local ok2, _, _, _, _, _, _, sid = pcall(GetSpellInfo, text)
-			if ok2 and type(sid) == "number" then id = sid end
-		end
-	end
-	if not id then
-		SS.Msg("spell not found: " .. text)
+		SS.Msg("spell not found: " .. text .. "  (type its spell ID if the name isn't known)")
 		E.Refresh()
 		return
 	end

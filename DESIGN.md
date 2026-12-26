@@ -229,6 +229,19 @@ condition on an entry is used (one triple of channels per entry), and the
 editor shows the row as `[spell][icon][N][s]`.  `tools/auratest.py` covers it
 in CI.
 
+### Spell names in the editor (proc auras like "Revenge!")
+
+The condition spell box accepts a spell ID or a name.  `C_Spell.GetSpellInfo(name)`
+only resolves castable spells, and `GetSpellInfo` is gone in 12.x, so a proc
+aura name such as "Revenge!" (5302) came back "spell not found".
+`R.FindSpellID(text)` (Rotation.lua) now tries, in order: a numeric ID,
+`C_Spell.GetSpellInfo(name)`, then a lower-cased name index built from
+`SS.Spells` + `SS.Buffs` via `C_Spell.GetSpellName(id)`, then the same with
+trailing `!`/`?`/`.` stripped.  So "Revenge!" -> 5302 and "Revenge" -> 6572
+(the ability) resolve, and the aura condition "You have [Revenge!]" works.
+`R.FromCursor` (drag and drop) uses the same helper.  `tools/auratest.py`
+checks the lookup.
+
 ### Rotation editor
 
 `/ss editor` (or `/ss ui`) opens the Rotation Editor window (`Editor.lua`,

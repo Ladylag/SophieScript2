@@ -50,11 +50,22 @@ def addon_cases():
         function CreateFrame() return { SetSize=function() end } end
         C_Spell = {
             GetSpellInfo = function(id)
-                if id == 132404 then return { name = "Shield Block", iconID = 1 } end
+                if id == 132404 then return { name = "Shield Block", iconID = 1, spellID = 132404 } end
+                -- by name: proc auras like "Revenge!" are NOT known this way
                 return nil
             end,
             GetSpellTexture = function() return nil end,
+            GetSpellName = function(id)
+                if id == 5302 then return "Revenge!" end
+                if id == 6572 then return "Revenge" end
+                if id == 132404 then return "Shield Block" end
+                return nil
+            end,
         }
+        SS.Spells.Revenge = 6572
+        SS.Spells.ShieldBlock = 2565
+        SS.Buffs.RevengeProc = 5302
+        SS.Buffs.ShieldBlock = 132404
     """)
     for f in ("Rotation.lua",):
         path = os.path.join(ROOT, "SophieScript2", f).replace("\\", "/")
@@ -73,6 +84,13 @@ def addon_cases():
     check("EvalCond defers to reader", ev, True)
     txt = lua.eval('SS.Rotation.CondText({ type = "auraExpiresSoon", spell = 132404, n = 2 })')
     check("CondText mentions seconds", "2s" in txt, True)
+    # name -> ID lookup in the editor's spell box
+    check("FindSpellID numeric", lua.eval('SS.Rotation.FindSpellID("5302")'), 5302)
+    check("FindSpellID proc aura by name", lua.eval('SS.Rotation.FindSpellID("Revenge!")'), 5302)
+    check("FindSpellID case-insensitive", lua.eval('SS.Rotation.FindSpellID("revenge!")'), 5302)
+    check("FindSpellID plain spell name", lua.eval('SS.Rotation.FindSpellID("Revenge")'), 6572)
+    check("FindSpellID api spell", lua.eval('SS.Rotation.FindSpellID("Shield Block")'), 132404)
+    check("FindSpellID unknown", lua.eval('SS.Rotation.FindSpellID("Nonsense")'), None)
 
 
 def main():
