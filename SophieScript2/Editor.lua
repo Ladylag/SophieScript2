@@ -91,6 +91,15 @@ enabledCb:SetScript("OnClick", function(self)
 	SS.SetEnabled(self:GetChecked() and true or false)
 end)
 
+-- pool of abilities: add any spell the addon knows about, even one that is
+-- not currently in the rotation (so a deleted ability can be brought back,
+-- and the same spell can be added twice with different conditions)
+local addBtn = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+addBtn:SetSize(110, 24)
+addBtn:SetPoint("TOPLEFT", win, "TOPLEFT", 452, -34)
+addBtn:SetText("Add ability")
+addBtn:SetScript("OnClick", function(self) E.AbilityMenu(self) end)
+
 local sep = win:CreateTexture(nil, "ARTWORK")
 sep:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -62)
 sep:SetSize(WIN_W - 24, 1)
@@ -552,6 +561,53 @@ function E.InsertEntry(src, pos)
 	R.Changed()
 	E.Select(e)
 	return e
+end
+
+-- Add a brand-new entry for a spell (default conditions: in combat, usable,
+-- in range).  Used by the "Add ability" pool menu.
+function E.AddSpellEntry(spellID)
+	if not spellID then return nil end
+	local entries = R.Entries()
+	if #entries >= R.MAX then
+		SS.Msg("rotation is full (" .. R.MAX .. " entries max)")
+		return nil
+	end
+	local e = R.NewEntry("spell", { spellID = spellID })
+	local idx = E.SelectedIndex()
+	if idx then table.insert(entries, idx + 1, e) else entries[#entries + 1] = e end
+	R.Changed()
+	if SS.Streamer and SS.Streamer.WarmCache then SS.Streamer.WarmCache() end
+	E.Select(e)
+	E.Refresh()
+	return e
+end
+
+-- The pool: every spell in the addon's spell list (SS.Spells -- the Prot
+-- Warrior abilities), sorted by name.  Already-used spells are listed too,
+-- marked "(in rotation)": adding one again makes a second entry for the same
+-- spell with its own conditions.
+function E.AbilityMenu(anchor)
+	local inRot = {}
+	for _, e in ipairs(R.Entries()) do
+		if e.kind == "spell" and e.spellID then inRot[e.spellID] = true end
+	end
+	local pool = {}
+	for _, id in pairs(SS.Spells or {}) do
+		local name = R.SpellInfo(id)
+		if name then pool[#pool + 1] = { id = id, name = name } end
+	end
+	table.sort(pool, function(a, b) return a.name < b.name end)
+	local items = { { text = "Add ability (pool)", title = true } }
+	for _, s in ipairs(pool) do
+		items[#items + 1] = {
+			text = s.name .. (inRot[s.id] and "  |cff888888(in rotation)|r" or ""),
+			onClick = function() E.AddSpellEntry(s.id) end,
+		}
+	end
+	if #pool == 0 then
+		items[#items + 1] = { text = "(no spells in the pool)", title = true }
+	end
+	E.Popup(anchor, items, 250)
 end
 
 function E.AddFromCursor(pos)

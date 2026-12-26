@@ -9,6 +9,7 @@ Core.lua
 Spells.lua
 Conditions.lua
 Rotation.lua
+Cc.lua
 Triggers.lua
 Bridge.lua
 Beacon.lua

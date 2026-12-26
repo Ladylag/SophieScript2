@@ -51,6 +51,11 @@ R.CONDS = {
 	{ id = "rageAtLeast",  label = "Rage at least",    kind = "num", min = 1, max = 200, default = 30, reader = true },
 	{ id = "rageBelow",    label = "Rage below",       kind = "num", min = 1, max = 200, default = 40, reader = true },
 	{ id = "castRecently", label = "Cast within",      kind = "num", min = 1, max = 60, default = 5, suffix = "s" },
+	-- the whole CC / interrupt logic (Cc.lua): target is casting an
+	-- interruptible spell, holding for a "bad" spell when one is nearby, and
+	-- for a stun entry (Shockwave / Storm Bolt) the mob must not be CC immune
+	-- and Pummel must be on cooldown
+	{ id = "castingInterruptible", label = "Casting interruptible spell" },
 }
 R.COND = {}
 for _, c in ipairs(R.CONDS) do R.COND[c.id] = c end
@@ -462,6 +467,10 @@ function R.EvalCond(e, c)
 	elseif t == "noAuraPlayer" then return not C.Aura(c.spell or 0)
 	elseif t == "auraTarget" then return C.AuraOnUnit("target", c.spell or 0)
 	elseif t == "noAuraTarget" then return not C.AuraOnUnit("target", c.spell or 0)
+	elseif t == "castingInterruptible" then
+		if not SS.Cc then return false end
+		local ok, res = pcall(SS.Cc.InterruptOK, e)
+		return ok and res == true
 	elseif t == "enemiesMin" then return C.EnemyCount() >= (c.n or 1)
 	elseif t == "castRecently" then
 		local sid = e.kind == "spell" and e.spellID or (e.kind == "macro" and R.MacroSpellID(e.macro))

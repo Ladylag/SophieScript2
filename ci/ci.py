@@ -122,6 +122,17 @@ def check_bind():
     return rc == 0
 
 
+def check_cc():
+    """The CC / interrupt condition logic (tools/cctest.py)."""
+    cmd = [UV, "run", "--with", "lupa", "python", os.path.join(TOOLS, "cctest.py")]
+    rc, out = run(cmd)
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    log("cc", lines[-1] if lines else "(no output)")
+    if rc != 0:
+        fail("cc", "interrupt logic test failed: " + " | ".join(l for l in lines if l.startswith("FAIL"))[:400])
+    return rc == 0
+
+
 def check_py():
     import py_compile
     ok = True
@@ -228,6 +239,7 @@ def main():
     check_lua()
     check_channels()
     check_bind()
+    check_cc()
     check_py()
     if wow_running():
         beacon_selftest()

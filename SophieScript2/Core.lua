@@ -384,6 +384,31 @@ function SS.HandleSlash(input)
 	elseif cmd == "bindall" then
 		local ok, bound, failed = SS.Bridge:BindAll()
 		msg("bindall: " .. tostring(bound) .. " ok, failed=" .. table.concat(failed or {}, ","))
+	elseif cmd == "cc" then
+		if SS.Cc then
+			if (rest or ""):lower() == "list" then SS.Cc.DumpMobs() else SS.Cc.Dump() end
+		end
+	elseif cmd == "bad" then
+		if SS.Cc then
+			local sub = (rest or ""):lower()
+			if sub == "list" then
+				SS.Cc.DumpMobs()
+			elseif sub == "clear" then
+				SS.Cc.DB().bad = {}
+				SS.Msg("bad spell list cleared")
+			elseif sub ~= "" and tonumber(sub) then
+				SS.Cc.MarkBad(tonumber(sub))
+			else
+				-- mark the spell the target is casting right now
+				local cast = SS.Cc.TargetCast()
+				if cast.casting and cast.spellID then
+					local name = SS.Rotation and SS.Rotation.SpellInfo(cast.spellID)
+					SS.Cc.MarkBad(cast.spellID, name)
+				else
+					SS.Msg("target is not casting (or the spell ID is secret) -- try /ss bad <spellID>")
+				end
+			end
+		end
 	elseif cmd == "why" then
 		SS.WhyReport(rest ~= "" and rest or "manual", false)
 	elseif cmd == "streamer" then
@@ -419,7 +444,7 @@ function SS.HandleSlash(input)
 	elseif cmd == "bindings" then
 		for _, l in ipairs(SS.Bridge:BindingReport()) do msg(l) end
 	else
-		msg("commands: editor | streamer [lock|reset] | why | status | on | off | toggle | panel | rotation <name> | bind | check | dump | test | debug | bindings | beacon")
+		msg("commands: editor | streamer [lock|reset] | why | cc [list] | bad [list|clear|<spellID>] | status | on | off | toggle | panel | rotation <name> | bind | check | dump | test | debug | bindings | beacon")
 	end
 end
 
