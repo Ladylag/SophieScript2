@@ -199,7 +199,9 @@ local function addCast(spellID)
 	end
 
 	table.insert(history, 1, item)
-	while #history > MAX_HISTORY do table.remove(history) end
+	-- one more than the rows shown: the newest cast lives in the GCD row, so
+	-- the history keeps MAX_HISTORY casts to show below it
+	while #history > MAX_HISTORY + 1 do table.remove(history) end
 	S.Refresh()
 end
 
@@ -407,10 +409,18 @@ function S.Refresh()
 		gcdBar:SetColorTexture(0.25, 0.75, 0.35, 0.10)
 	end
 
-	-- history rows (no timestamps: just icon + name, older ones dimmed)
+	-- history rows (no timestamps: just icon + name, older ones dimmed).
+	-- The cast already shown in the GCD row is skipped, so the same ability
+	-- never appears twice (Thunder Clap in the GCD row and again below it).
+	local topItem = (gcdItem and now < gcdEnd) and gcdItem or last
+	local shown = {}
+	for _, h in ipairs(history) do
+		if h ~= topItem then shown[#shown + 1] = h end
+		if #shown >= MAX_HISTORY then break end
+	end
 	for i = 1, MAX_HISTORY do
 		local row = rows[i]
-		local item = history[i]
+		local item = shown[i]
 		if item then
 			row.icon:Show()
 			row.icon:SetTexture(item.icon or DEFAULT_ICON)
