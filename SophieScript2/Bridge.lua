@@ -185,9 +185,16 @@ end
 -- never overwrite anything the player relies on; RESERVED is an extra guard.
 -- Auto keys are plain F-keys and SHIFT-modified ones only: ALT / CTRL combos
 -- were awkward in game (Alt taps the UI / Ctrl combos), so they are not used.
+-- F1..F4 are banned in every form (plain and SHIFT-): they are the hotkeys
+-- that switch computers in global.ahk, so a press would also change machine.
+Br.BANNED_KEYS = {}
+for i = 1, 4 do
+	Br.BANNED_KEYS["F" .. i] = true
+	Br.BANNED_KEYS["SHIFT-F" .. i] = true
+end
 Br.AUTO_KEYS = {}
-for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "F" .. i end
-for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-F" .. i end
+for i = 5, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "F" .. i end
+for i = 5, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-F" .. i end
 for i = 1, 9 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-" .. i end
 
 Br.RESERVED = {}
@@ -200,7 +207,7 @@ end
 function Br:FreeKey(used)
 	for _, k in ipairs(self.AUTO_KEYS) do
 		local up = k:upper()
-		if not (used and used[up]) and not self.RESERVED[up] then
+		if not (used and used[up]) and not self.RESERVED[up] and not self.BANNED_KEYS[up] then
 			local ok, act = pcall(GetBindingAction, k)
 			if ok and (act == nil or act == "") then return k end
 		end
@@ -214,12 +221,23 @@ end
 function Br:ReadBindings(bindMissing)
 	self.read = {}
 	local missing = {}
+	local freed = false
 	for i, trig in ipairs(SS.Triggers) do
 		local key, src = nil, nil
 		if trig.Key then
 			key, src = trig.Key, "fixed"
 		else
 			key, src = self:FindKey(trig)
+		end
+		-- an old auto-binding on a banned key (F1..F4, SHIFT-F1..F4): drop it
+		-- and let the entry take a fresh key below.  Action-bar bindings are
+		-- the player's own and are left alone.
+		if key and src ~= "bar" and src ~= "fixed" and self.BANNED_KEYS[key:upper()] then
+			if bindMissing and not InCombatLockdown() then
+				pcall(SetBinding, key, nil)
+				freed = true
+			end
+			key, src = nil, nil
 		end
 		local code = key and self:KeyCode(key) or 0
 		if code > 0 then
@@ -249,6 +267,8 @@ function Br:ReadBindings(bindMissing)
 			end
 		end
 		if changed then pcall(SaveBindings, 2) end
+	elseif freed then
+		pcall(SaveBindings, 2)
 	end
 
 	self.boundCount = 0

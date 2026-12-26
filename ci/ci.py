@@ -133,6 +133,17 @@ def check_cc():
     return rc == 0
 
 
+def check_aura():
+    """The aura-expiry condition (tools/auratest.py)."""
+    cmd = [UV, "run", "--with", "lupa", "python", os.path.join(TOOLS, "auratest.py")]
+    rc, out = run(cmd)
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    log("aura", lines[-1] if lines else "(no output)")
+    if rc != 0:
+        fail("aura", "aura-expiry test failed: " + " | ".join(l for l in lines if l.startswith("FAIL"))[:400])
+    return rc == 0
+
+
 def check_py():
     import py_compile
     ok = True
@@ -240,6 +251,7 @@ def main():
     check_channels()
     check_bind()
     check_cc()
+    check_aura()
     check_py()
     if wow_running():
         beacon_selftest()

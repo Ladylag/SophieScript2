@@ -813,7 +813,7 @@ function E.AddCond(typeId)
 	end
 	local d = R.COND[typeId]
 	local c = { type = typeId }
-	if d.kind == "num" then c.n = d.default end
+	if d.kind == "num" or d.kind == "spellnum" then c.n = d.default end
 	e.conds[#e.conds + 1] = c
 	R.Changed()
 	E.Refresh()
@@ -823,7 +823,9 @@ function E.CondMenu(anchor)
 	if not E.selected then return end
 	local items = { { text = "Add a condition:", title = true } }
 	for _, d in ipairs(R.CONDS) do
-		items[#items + 1] = { text = d.label .. (d.kind == "num" and "  N" or (d.kind == "spell" and "  <spell>" or "")),
+		items[#items + 1] = { text = d.label .. (d.kind == "num" and "  N"
+			or (d.kind == "spell" and "  <spell>"
+			or (d.kind == "spellnum" and "  <spell>  N" or ""))),
 			onClick = function() E.AddCond(d.id) end }
 	end
 	E.Popup(anchor, items, 280)
@@ -1000,18 +1002,19 @@ function E.RefreshDetail()
 			local d = R.COND[c.type]
 			cr:Show()
 			cr.label:SetText(d and d.label or c.type)
-			if d and d.kind == "num" then
+			local kind = d and d.kind or ""
+			if kind == "num" or kind == "spellnum" then
 				cr.numBox:Show()
 				cr.numSuffix:Show()
-				cr.spellBox:Hide()
-				cr.spellIcon:Hide()
 				cr.numSuffix:SetText(d.suffix or "")
 				if not cr.numBox:HasFocus() then
 					cr.numBox:SetText(tostring(c.n or d.default or ""))
 				end
-			elseif d and d.kind == "spell" then
+			else
 				cr.numBox:Hide()
 				cr.numSuffix:Hide()
+			end
+			if kind == "spell" or kind == "spellnum" then
 				cr.spellBox:Show()
 				cr.spellIcon:Show()
 				local icon
@@ -1024,10 +1027,32 @@ function E.RefreshDetail()
 					cr.spellBox:SetText(c.spellName or (c.spell and tostring(c.spell)) or "")
 				end
 			else
-				cr.numBox:Hide()
-				cr.numSuffix:Hide()
 				cr.spellBox:Hide()
 				cr.spellIcon:Hide()
+			end
+			if kind == "spellnum" then
+				-- [spell 104][icon][N 44][s] -- both a spell and a number
+				cr.spellBox:ClearAllPoints()
+				cr.spellBox:SetPoint("LEFT", cr, "LEFT", 126, 0)
+				cr.spellBox:SetWidth(104)
+				cr.spellIcon:ClearAllPoints()
+				cr.spellIcon:SetPoint("LEFT", cr, "LEFT", 234, 0)
+				cr.numBox:ClearAllPoints()
+				cr.numBox:SetPoint("LEFT", cr, "LEFT", 260, 0)
+				cr.numBox:SetWidth(44)
+				cr.numSuffix:ClearAllPoints()
+				cr.numSuffix:SetPoint("LEFT", cr, "LEFT", 308, 0)
+			else
+				cr.spellBox:ClearAllPoints()
+				cr.spellBox:SetPoint("LEFT", cr, "LEFT", 126, 0)
+				cr.spellBox:SetWidth(150)
+				cr.spellIcon:ClearAllPoints()
+				cr.spellIcon:SetPoint("LEFT", cr, "LEFT", 280, 0)
+				cr.numBox:ClearAllPoints()
+				cr.numBox:SetPoint("LEFT", cr, "LEFT", 126, 0)
+				cr.numBox:SetWidth(48)
+				cr.numSuffix:ClearAllPoints()
+				cr.numSuffix:SetPoint("LEFT", cr, "LEFT", 180, 0)
 			end
 		else
 			cr:Hide()

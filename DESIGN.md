@@ -67,7 +67,7 @@ Instead the **addon** hands the numbers over through the UI:
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (308 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (381 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -160,8 +160,13 @@ a numeric **key code** on channel `key<i>`.
 * Otherwise it falls back to a direct binding of `Br:BindingString(trig)`:
   `SPELL <name>`, `ITEM <name>` or `MACRO <name>` (Key Bindings -> Other).
 * If neither exists, `ReadBindings(true)` binds a free key out of combat
-  (`SaveBindings(2)`) and marks it `auto`. The pool `Br.AUTO_KEYS` is F1-F12,
-  SHIFT/ALT/CTRL-F1-F12, SHIFT-1..9, ALT-1..9, and `Br:FreeKey` only takes a key
+  (`SaveBindings(2)`) and marks it `auto`. The pool `Br.AUTO_KEYS` is F5-F12,
+  SHIFT-F5..SHIFT-F12, SHIFT-1..9 -- no ALT/CTRL combos (they were awkward in
+  game) and **no F1..F4 in any form** (plain or SHIFT-), because global.ahk
+  uses F1..F4 to switch computers (`Br.BANNED_KEYS`). An old auto-binding on a
+  banned key is removed (`SetBinding(key, nil)`) and the entry takes a fresh
+  key; action-bar bindings are the player's own and are left alone. The
+  reader's fallback `KEYS` list uses the same order. `Br:FreeKey` only takes a key
   whose `GetBindingAction(k)` is empty and that is not in `Br.RESERVED`
   (movement keys W A S D Q E R F Z X C V, N for talents, M, P, B, T, Y, H, J,
   K, L, O, I, U, G, TAB, SPACE, backtick). Nothing already bound is overwritten.
@@ -204,10 +209,25 @@ Nameplates are sorted attackable-first, so `np1..npN` are the enemies.
 | enemiesMin | addon | N (attackable nameplates) |
 | castRecently | addon | seconds |
 | hpBelow, hpAbove, rageAtLeast, rageBelow | **reader** | N (hp %, rage) |
+| auraExpiresSoon | **reader** | spell ID + N seconds (kind `spellnum`) |
+| castingInterruptible | addon | - (see `Cc.lua`) |
 
 All conditions on an entry must be true (AND). `R.ReaderParams(entry)` folds the
 reader-side conditions into the four beacon channels per entry (strictest
 wins), and the addon-side ones are evaluated in `R.EvalEntry`.
+
+`auraExpiresSoon` (label "Aura expires within") is true when the player does
+NOT have the aura **or** has N seconds or less left on it, so a buff like
+Shield Block is refreshed just before it drops instead of after.  The expiry
+time is secret in combat, so it is a reader-side condition: channels
+`auraSoon<i>` (N, 0 = none), `auraHas<i>` (1 while the aura is on the player)
+and `auraExpire<i>` (the aura's `expirationTime` on the GetTime() clock; 0 for
+a permanent aura), appended after `chatActive` for 381 channels in all.
+`ss2reader.reader_conditions_ok` compares `auraExpire - cdNow` with `auraSoon`;
+a permanent aura (expire 0) fails, an absent aura passes.  Only the first such
+condition on an entry is used (one triple of channels per entry), and the
+editor shows the row as `[spell][icon][N][s]`.  `tools/auratest.py` covers it
+in CI.
 
 ### Rotation editor
 
@@ -415,6 +435,12 @@ cc.notInterruptible[spellID] = true
   rotation exists) -- the pool is how a deleted ability (e.g. Slam) comes
   back.
 
+### Aura expiry channel count
+
+Appending `auraSoon<i>`, `auraExpire<i>`, `auraHas<i>` (24 each) after
+`chatActive` brings the beacon to **381 channels**; `channelcheck` and the
+reader's `CHANNELS` must be updated in the same commit.
+
 ### Holding keys while typing in chat
 
 The reader presses with SendInput, so a press while the chat edit box is
@@ -537,7 +563,7 @@ PATH runs the pyenv shim). The reader needs only the standard library.
   BattleTag `SophieScript#1956`, DOB 1987-10-16. Never Sophie's real account.
 * Test character: `Sophietest`, Human Warrior, realm Aegwynn.
 * Addon name `SophieScript2`; global table `SophieScript2`; `/ss` commands.
-* Keybinds F1..F12 / SHIFT-F1..SHIFT-F8 as listed above.
+* Keybinds F5..F12 / SHIFT-F5..SHIFT-F12 / SHIFT-1..9 (F1..F4 banned: global.ahk).
 * AutoHotkey dropped as a product (kept only as an old test harness).
 * Beacon: `MAGIC = 123456000`, `STEP = 8`, 308 channels (see the layout table),
   calibrate = 777.

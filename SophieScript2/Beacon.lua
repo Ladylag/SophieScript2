@@ -97,6 +97,13 @@ for i = 1, B.MAX do names[#names + 1] = "spell" .. i end
 -- 1 while the player is typing in a chat window: the reader holds its keys
 -- so they don't land in the text being typed
 names[#names + 1] = "chatActive"
+-- "aura expires within N seconds" condition per entry (reader-side: the
+-- aura's expirationTime is secret in combat).  auraSoon<i> = N (0 = no such
+-- condition), auraHas<i> = 1 while the player has the aura, auraExpire<i> =
+-- its expirationTime (GetTime clock; 0 for a permanent/unknown aura).
+for i = 1, B.MAX do names[#names + 1] = "auraSoon" .. i end
+for i = 1, B.MAX do names[#names + 1] = "auraExpire" .. i end
+for i = 1, B.MAX do names[#names + 1] = "auraHas" .. i end
 
 B.Channels = names
 
@@ -373,6 +380,19 @@ function B:Update()
 		vals["rageAtLeast" .. i] = p and p.rageAtLeast or 0
 		vals["rageBelow" .. i] = p and p.rageBelow or 0
 		vals["spell" .. i] = (trig and trig.Spell) or 0
+		-- aura-expiry condition: threshold + the aura's expiration time
+		local soon = p and p.auraSecs or 0
+		local has, expire = 0, 0
+		if soon > 0 and p.auraSpell and p.auraSpell > 0 then
+			local okA, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, p.auraSpell)
+			if okA and a then
+				has = 1
+				expire = num(a.expirationTime) or 0
+			end
+		end
+		vals["auraSoon" .. i] = soon
+		vals["auraHas" .. i] = has
+		vals["auraExpire" .. i] = expire
 	end
 
 	self.values = vals

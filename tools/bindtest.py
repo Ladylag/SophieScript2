@@ -24,9 +24,9 @@ function GetBindingAction(key) return bound[string.upper(key)] or "" end
 function GetBindingKey(action) return keyof[action] end
 function SetBinding(key, action)
   local old = keyof[action]
-  if old then bound[string.upper(old)] = nil end
+  if old then bound[string.upper(old)] = nil; keyof[action] = nil end
   bound[string.upper(key)] = action
-  keyof[action] = key
+  if action then keyof[action] = key end
   return true
 end
 function SaveBindings() end
@@ -69,6 +69,9 @@ SS.Triggers = {
 -- Shield Block sits on bar slot 1, bound to "R".  Thunder Clap is on NO bar.
 bars[1] = { "spell", 2565 }
 SetBinding("R", "ACTIONBUTTON1")
+-- an OLD auto-binding of Thunder Clap on a banned key (F1): it must be
+-- dropped and replaced with a key outside F1..F4 / SHIFT-F1..F4
+SetBinding("F1", "SPELL Thunder Clap")
 '''
 
 TEST = r'''
@@ -87,6 +90,15 @@ for _, k in ipairs(Br.AUTO_KEYS) do
   if k:find("ALT") or k:find("CTRL") then bad[#bad + 1] = k end
 end
 out[#out + 1] = "auto keys without alt/ctrl: " .. (#bad == 0 and "yes" or ("NO: " .. table.concat(bad, ",")))
+-- no AUTO_KEY may be F1..F4 or SHIFT-F1..SHIFT-F4 (global.ahk switch keys)
+local banned = {}
+for _, k in ipairs(Br.AUTO_KEYS) do
+  local up = k:upper()
+  local n = up:match("^F(%d+)$") or up:match("^SHIFT%-F(%d+)$")
+  if n and tonumber(n) <= 4 then banned[#banned + 1] = k end
+end
+out[#out + 1] = "auto keys without f1-f4: " .. (#banned == 0 and "yes" or ("NO: " .. table.concat(banned, ",")))
+out[#out + 1] = "F1 after rebind = " .. tostring(GetBindingAction("F1"))
 -- what the bindings table now holds for Thunder Clap
 out[#out + 1] = "binding SPELL Thunder Clap = " .. tostring(GetBindingKey("SPELL Thunder Clap"))
 out[#out + 1] = "binding SPELL Taunt = " .. tostring(GetBindingKey("SPELL Taunt"))
@@ -116,6 +128,17 @@ def main():
     alt = [l for l in lines if l.startswith("auto keys without alt/ctrl")][0]
     if not alt.endswith("yes"):
         print("FAIL: ALT/CTRL keys in AUTO_KEYS -> " + alt)
+        ok = False
+    ban = [l for l in lines if l.startswith("auto keys without f1-f4")][0]
+    if not ban.endswith("yes"):
+        print("FAIL: F1-F4 keys in AUTO_KEYS -> " + ban)
+        ok = False
+    if tc.split("key=")[1].split()[0] in ("F1", "F2", "F3", "F4", "SHIFT-F1", "SHIFT-F2", "SHIFT-F3", "SHIFT-F4"):
+        print("FAIL: Thunder Clap was given a banned F1-F4 key -> " + tc)
+        ok = False
+    f1 = [l for l in lines if l.startswith("F1 after rebind")][0]
+    if not f1.endswith("= "):
+        print("FAIL: old F1 binding was not removed -> " + f1)
         ok = False
     sb = [l for l in lines if l.startswith("1 Shield Block")][0]
     if "key=R" not in sb or "src=bar" not in sb:

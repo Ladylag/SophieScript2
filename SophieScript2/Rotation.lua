@@ -51,6 +51,10 @@ R.CONDS = {
 	{ id = "rageAtLeast",  label = "Rage at least",    kind = "num", min = 1, max = 200, default = 30, reader = true },
 	{ id = "rageBelow",    label = "Rage below",       kind = "num", min = 1, max = 200, default = 40, reader = true },
 	{ id = "castRecently", label = "Cast within",      kind = "num", min = 1, max = 60, default = 5, suffix = "s" },
+	-- true while the aura is missing OR has N seconds or less left, so a
+	-- buff like Shield Block can be refreshed just before it falls off.
+	-- Evaluated by the reader (expirationTime is secret in combat).
+	{ id = "auraExpiresSoon", label = "Aura expires within", kind = "spellnum", min = 1, max = 30, default = 3, suffix = "s", reader = true },
 	-- the whole CC / interrupt logic (Cc.lua): target is casting an
 	-- interruptible spell, holding for a "bad" spell when one is nearby, and
 	-- for a stun entry (Shockwave / Storm Bolt) the mob must not be CC immune
@@ -397,6 +401,13 @@ local function condText(c)
 			name = R.SpellInfo(c.spell)
 		end
 		return d.label .. " " .. (name or ("#" .. tostring(c.spell or "?")))
+	elseif d.kind == "spellnum" then
+		local name = c.spellName
+		if not name and c.spell then
+			name = R.SpellInfo(c.spell)
+		end
+		return d.label .. " " .. tostring(c.n or d.default) .. (d.suffix or "")
+			.. " of " .. (name or ("#" .. tostring(c.spell or "?")))
 	end
 	return d.label
 end
@@ -476,7 +487,8 @@ function R.EvalCond(e, c)
 		local sid = e.kind == "spell" and e.spellID or (e.kind == "macro" and R.MacroSpellID(e.macro))
 		if not sid then return true end
 		return C.CastRecently(sid, c.n or 5)
-	elseif t == "hpBelow" or t == "hpAbove" or t == "rageAtLeast" or t == "rageBelow" then
+	elseif t == "hpBelow" or t == "hpAbove" or t == "rageAtLeast" or t == "rageBelow"
+		or t == "auraExpiresSoon" then
 		return true
 	end
 	return true
@@ -494,7 +506,8 @@ end
 -- Reader-side thresholds for an entry: hpBelow, hpAbove, rageAtLeast,
 -- rageBelow (0 = no such condition).  Strictest value wins if repeated.
 function R.ReaderParams(e)
-	local p = { hpBelow = 0, hpAbove = 0, rageAtLeast = 0, rageBelow = 0 }
+	local p = { hpBelow = 0, hpAbove = 0, rageAtLeast = 0, rageBelow = 0,
+		auraSpell = 0, auraSecs = 0 }
 	for _, c in ipairs(e.conds or {}) do
 		local n = tonumber(c.n) or 0
 		if c.type == "hpBelow" and n > p.hpBelow then p.hpBelow = n
@@ -502,6 +515,12 @@ function R.ReaderParams(e)
 		elseif c.type == "rageAtLeast" and n > p.rageAtLeast then p.rageAtLeast = n
 		elseif c.type == "rageBelow" then
 			if p.rageBelow == 0 or n < p.rageBelow then p.rageBelow = n end
+		elseif c.type == "auraExpiresSoon" then
+			-- one aura-expiry condition per entry (the first one wins)
+			if p.auraSecs == 0 and n > 0 and (c.spell or 0) > 0 then
+				p.auraSpell = c.spell
+				p.auraSecs = n
+			end
 		end
 	end
 	return p

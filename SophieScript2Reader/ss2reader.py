@@ -87,6 +87,12 @@ CHANNELS += [f"spell{i}" for i in range(1, N_TRIGGERS + 1)]
 # 1 while the player is typing in a chat window: hold every key so presses
 # don't land in the chat text
 CHANNELS.append("chatActive")
+# "aura expires within N seconds" per entry: auraSoon = N (0 = no such
+# condition), auraHas = 1 while the aura is on the player, auraExpire = its
+# expirationTime on the GetTime() clock (0 = permanent / unknown)
+CHANNELS += [f"auraSoon{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"auraExpire{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"auraHas{i}" for i in range(1, N_TRIGGERS + 1)]
 
 MAGIC = 123456000
 STEP = 8
@@ -501,9 +507,15 @@ def wow_foreground():
 # addon's plain conditions all passed), its cooldown is over, and the
 # secret-number conditions below pass.  KEYS is only the fallback when the
 # addon could not read or bind a key for an entry.
-KEYS = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-        "SHIFT-F1", "SHIFT-F2", "SHIFT-F3", "SHIFT-F4", "SHIFT-F5", "SHIFT-F6",
-        "SHIFT-F7", "SHIFT-F8", "SHIFT-F9", "SHIFT-F10", "SHIFT-F11", "SHIFT-F12"]
+# F1..F4 (plain and SHIFT-) are banned: global.ahk uses them to switch
+# computers, so a press would also change machine.  Same order as the
+# addon's Bridge.AUTO_KEYS.
+KEYS = ["F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+        "SHIFT-F5", "SHIFT-F6", "SHIFT-F7", "SHIFT-F8", "SHIFT-F9", "SHIFT-F10",
+        "SHIFT-F11", "SHIFT-F12",
+        "SHIFT-1", "SHIFT-2", "SHIFT-3", "SHIFT-4", "SHIFT-5", "SHIFT-6",
+        "SHIFT-7", "SHIFT-8"]
+BANNED_KEYS = {"F1", "F2", "F3", "F4", "SHIFT-F1", "SHIFT-F2", "SHIFT-F3", "SHIFT-F4"}
 
 # Names for the entries' spell IDs (the addon publishes spell1..spell24), so
 # the log and the status page can say what is being pressed.
@@ -577,6 +589,20 @@ def reader_conditions_ok(state, i):
             return False
         if rb > 0 and power >= rb:
             return False
+    soon = state.get(f"auraSoon{i}") or 0
+    if soon > 0:
+        has = state.get(f"auraHas{i}") or 0
+        if has >= 0.5:
+            # the aura is up: only allow it to be refreshed when it has
+            # `soon` seconds or less left.  A permanent aura (expire 0) or
+            # an unreadable clock fails the check.
+            exp = state.get(f"auraExpire{i}") or 0
+            now = state.get("cdNow") or 0
+            if exp <= 0 or not now:
+                return False
+            if (exp - now) > soon:
+                return False
+        # no aura at all counts as "about to expire": (re)apply it now
     return True
 
 
@@ -714,6 +740,13 @@ def describe(vals):
             v = n(f"{k}{i}")
             if v:
                 parts.append(f"{label}{v}")
+        if n(f"auraSoon{i}"):
+            rem = ""
+            if n(f"auraHas{i}"):
+                rem = "has,%.1fs left" % ((vals.get(f"auraExpire{i}") or 0) - (vals.get("cdNow") or 0))
+            else:
+                rem = "missing"
+            parts.append(f"aura<={n(f'auraSoon{i}')}({rem})")
         if parts:
             conds.append(f"{i}:{','.join(parts)}")
     lines.append("cond     " + (" ".join(conds) if conds else "(none)"))
@@ -764,11 +797,15 @@ def snapshot(state, chosen, presses, last_press):
         "cooldowns": {str(i): round(cooldown_remaining(state, i), 1)
                       for i in range(1, N_TRIGGERS + 1)
                       if cooldown_remaining(state, i) > 0.2},
-        # reader-side conditions per entry (health / rage thresholds)
+        # reader-side conditions per entry (health / rage thresholds, aura expiry)
         "condRaw": {str(i): {"hpBelow": n(f"hpBelow{i}"), "hpAbove": n(f"hpAbove{i}"),
-                             "rageAtLeast": n(f"rageAtLeast{i}"), "rageBelow": n(f"rageBelow{i}")}
+                             "rageAtLeast": n(f"rageAtLeast{i}"), "rageBelow": n(f"rageBelow{i}"),
+                             "auraSoon": n(f"auraSoon{i}"), "auraHas": n(f"auraHas{i}"),
+                             "auraLeft": round((state.get(f"auraExpire{i}") or 0) - (state.get("cdNow") or 0), 2)
+                                         if n(f"auraHas{i}") else None}
                     for i in range(1, N_TRIGGERS + 1)
-                    if n(f"hpBelow{i}") or n(f"hpAbove{i}") or n(f"rageAtLeast{i}") or n(f"rageBelow{i}")},
+                    if n(f"hpBelow{i}") or n(f"hpAbove{i}") or n(f"rageAtLeast{i}") or n(f"rageBelow{i}")
+                    or n(f"auraSoon{i}")},
         # raw cooldown channels, for debugging secret values in combat
         "cdNow": round(state.get("cdNow") or 0, 2),
         "cdRaw": {str(i): [round(state.get(f"cdStart{i}") or 0, 2),
