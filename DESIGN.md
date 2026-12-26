@@ -352,6 +352,63 @@ Bolt 107570 are simply not learned on that character (`known=false`,
 `IsPlayerSpell=false`) -- correct behaviour, not a bug.  Execute 163201 was
 `usable=false` at the time because the target was above execute range.
 
+### CC / interrupt intelligence (`Cc.lua`)
+
+The condition **"casting interruptible spell"** (`castingInterruptible` in
+`Rotation.CONDS`, evaluated by `Cc.InterruptOK(e)`) answers: should this
+entry's interrupt or stun go on the target right now?
+
+* target is casting or channelling (`UnitCastingInfo` / `UnitChannelInfo`;
+  only `name` is truth-tested, because a secret non-boolean may be tested in
+  12.x while a secret boolean may not -- so `notInterruptible` and
+  `castingSpellID` are read only when `not issecretvalue`);
+* the cast is interruptible: `notInterruptible` from the API when it is
+  plain, else the remembered per-spell flag (`cc.notInterruptible`), else
+  assumed interruptible;
+* an interrupt entry (Pummel 6552) passes when the cast is interruptible;
+* a stun entry (Shockwave 46968, Storm Bolt 107570) passes only when the mob
+  is **not** CC-immune, and either Pummel is on cooldown
+  (`C_Spell.GetSpellCooldown(6552).isActive`, a plain boolean) or the cast is
+  not interruptible by Pummel at all;
+* **hold for a bad spell**: if the current cast is in `cc.bad`, use it;
+  otherwise, if any nearby living attackable enemy (target or nameplate) has
+  a bad spell in its learned repertoire (`Cc.BadCasterNearby`), hold.
+
+The mob database is organic, in `SS.db.cc`:
+
+```
+cc.mobs[name] = { npc = id, immune = true/false, spells = { [spellID] = n }, last = t }
+cc.bad[spellID] = true               -- /ss bad  (marks the target's current cast)
+cc.badNames[spellID] = "Name"
+cc.notInterruptible[spellID] = true
+```
+
+* `UNIT_SPELLCAST_START` / `UNIT_SPELLCAST_CHANNEL_START` record which spells
+  each mob casts (target and nameplate units).
+* `COMBAT_LOG_EVENT_UNFILTERED`: our Shockwave / Storm Bolt landing as
+  `SPELL_AURA_APPLIED` -> mob not CC-immune; `SPELL_MISSED` with missType
+  `IMMUNE` -> mob is CC-immune.
+* A shipped seed table `SS.CcData = { mobs = { [name] = { immune = , bad = } } }`
+  is merged if present (wago.tools has no client-side CreatureTemplate in
+  12.x, so the seed is optional).
+* `/ss cc` prints what the condition sees now (cast state, secret flags, mob
+  record, interruptible / pummel-ready / bad-caster-nearby); `/ss cc list`
+  lists learned mobs and bad spells; `/ss bad` marks the target's current
+  cast as a must-interrupt spell, `/ss bad <spellID>`, `/ss bad list`,
+  `/ss bad clear`.
+
+### Duplicate entries and the ability pool
+
+* A spell can appear on the list more than once with different conditions:
+  right-click a row -> **Duplicate** (or Copy / Paste below).
+* **Add ability** in the editor toolbar opens the pool: every spell in
+  `SS.Spells` (Prot Warrior abilities), sorted by name, marked "(in rotation)"
+  when already used.  Picking one appends a new entry with the default
+  conditions (in combat, usable, in range).  Deleting an entry is permanent
+  (rotations are SavedVariables; `InitDB` only creates defaults when no
+  rotation exists) -- the pool is how a deleted ability (e.g. Slam) comes
+  back.
+
 ### Holding keys while typing in chat
 
 The reader presses with SendInput, so a press while the chat edit box is
