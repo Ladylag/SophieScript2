@@ -820,6 +820,10 @@ def snapshot(state, chosen, presses, last_press):
             "auras": [a for a in (n(f"targetAura{i}") for i in range(1, AURAS_TARGET + 1)) if a],
         },
         "playerAuras": [a for a in (n(f"playerAura{i}") for i in range(1, AURAS_PLAYER + 1)) if a],
+        "playerAuraCount": n("playerAuraCount"), "targetAuraCount": n("targetAuraCount"),
+        # the spell each rotation entry casts (0 for items / plain key entries)
+        "spells": {str(i): int(round(state.get(f"spell{i}") or 0))
+                   for i in range(1, N_TRIGGERS + 1) if n(f"spell{i}")},
         "enemyCount": n("enemyCount"), "nameplateCount": n("nameplateCount"),
         "petCount": n("petCount"), "mask": n("mask"),
         "plates": plates,
