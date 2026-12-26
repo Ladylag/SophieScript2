@@ -30,7 +30,11 @@ def fmt(s):
         return "no status received yet"
     t = s.get("target", {})
     ch = s.get("chosen")
+    sc = s.get("scan") or {}
     lines = [
+        f"scan={sc.get('state')} channels={sc.get('found')}/{sc.get('total')} "
+        f"anchor_ok={sc.get('anchor_ok')} hits={sc.get('hits')} "
+        f"last_scan={sc.get('last_secs')}s rescans={sc.get('rescans')} at={sc.get('clock')}",
         f"clock={s.get('clock')} pid={s.get('pid')} age={time.time() - STATE['received']:.1f}s"
         if STATE["received"] else f"clock={s.get('clock')}",
         f"enabled={s.get('enabled')} combat={s.get('inCombat')} dead={s.get('dead')}",
@@ -50,16 +54,37 @@ def fmt(s):
 
 PAGE = """<!doctype html><meta charset=utf-8><title>SophieScript2 live</title>
 <style>body{background:#111;color:#ddd;font:13px/1.45 Consolas,monospace;margin:16px}
-pre{white-space:pre-wrap} .on{color:#5f5} .off{color:#f66} a{color:#8cf}</style>
-<h2>SophieScript2 — live reader status</h2>
-<div id=s>loading…</div>
+pre{white-space:pre-wrap} .on{color:#5f5} .off{color:#f66} a{color:#8cf}
+#scan{font:bold 15px Consolas,monospace;padding:8px 12px;margin:8px 0;border-radius:4px;
+      background:#222;border-left:6px solid #888}
+#scan.ok{border-color:#5f5;color:#5f5} #scan.scanning{border-color:#fc5;color:#fc5}
+#scan.stale,#scan.lost{border-color:#f66;color:#f66} #scan.starting{border-color:#888}
+#scan small{color:#aaa;font-weight:normal;margin-left:10px}</style>
+<h2>SophieScript2 - live reader status</h2>
+<div id=scan>loading...</div>
+<div id=s>loading...</div>
 <p><a href="/latest">/latest</a></p>
 <script>
 async function tick(){
   try{
+    const j = await (await fetch('/json')).json();
+    const sc = j.scan || {};
+    const el = document.getElementById('scan');
+    const st = sc.state || 'nodata';
+    el.className = st;
+    const txt = {
+      ok: 'READER OK - beacon found, pressing keys',
+      scanning: 'READER SCANNING memory for the beacon...',
+      stale: 'BEACON UNREADABLE - waiting to rescan',
+      lost: 'BEACON NOT FOUND - WoW restarted or addon not loaded?',
+      starting: 'READER STARTING'
+    }[st] || ('READER: ' + st);
+    el.innerHTML = txt + '<small>channels ' + (sc.found||0) + '/' + (sc.total||0) +
+      ' | anchor ' + (sc.anchor_ok ? 'ok' : 'bad') +
+      ' | last scan ' + (sc.last_secs==null ? '-' : sc.last_secs + 's') +
+      ' | rescans ' + (sc.rescans||0) + ' at ' + (sc.clock||'-') + '</small>';
     const r = await fetch('/latest');
-    const t = await r.text();
-    document.getElementById('s').textContent = t;
+    document.getElementById('s').textContent = await r.text();
   }catch(e){ document.getElementById('s').textContent = 'error: '+e; }
 }
 tick(); setInterval(tick, 500);

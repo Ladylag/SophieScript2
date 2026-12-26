@@ -122,9 +122,14 @@ f:SetScript("OnEvent", function(self, event, ...)
 		SS.Bridge:ReadBindings(true)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		local unit, castGUID, spellID = ...
-		if unit == "player" and spellID and not (issecretvalue and issecretvalue(spellID)) then
-			SS.CastTimes[spellID] = GetTime()
-			log("cast " .. tostring(C_Spell.GetSpellName(spellID)) .. " (" .. tostring(spellID) .. ")")
+		if unit == "player" then
+			-- any successful player cast proves the reader is pressing keys
+			-- (spellID is secret in combat, so the time is kept on its own)
+			SS.LastCast = GetTime()
+			if spellID and not (issecretvalue and issecretvalue(spellID)) then
+				SS.CastTimes[spellID] = GetTime()
+				log("cast " .. tostring(C_Spell.GetSpellName(spellID)) .. " (" .. tostring(spellID) .. ")")
+			end
 		end
 	end
 end)

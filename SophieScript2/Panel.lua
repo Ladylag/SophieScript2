@@ -70,10 +70,20 @@ nextline:SetWidth(WIDTH - 20)
 nextline:SetJustifyH("LEFT")
 nextline:SetText("")
 
+-- reader liveness: the addon cannot see the reader's beacon scan, but every
+-- successful player cast is proof the reader's keys are landing
+local readerline = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+readerline:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -54)
+readerline:SetWidth(WIDTH - 20)
+readerline:SetJustifyH("LEFT")
+readerline:SetText("")
+
+local ROWS_TOP = 72
+
 local rows = {}
 for i = 1, MAX_LINES do
 	local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	fs:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -58 - (i - 1) * LINE_H)
+	fs:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -ROWS_TOP - (i - 1) * LINE_H)
 	fs:SetWidth(WIDTH - 24)
 	fs:SetJustifyH("LEFT")
 	fs:SetText("")
@@ -81,7 +91,7 @@ for i = 1, MAX_LINES do
 end
 
 local foot = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-foot:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -58 - MAX_LINES * LINE_H - 2)
+foot:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -ROWS_TOP - MAX_LINES * LINE_H - 2)
 foot:SetWidth(WIDTH - 20)
 foot:SetJustifyH("LEFT")
 foot:SetText("` = on/off   ·   /ss panel = hide")
@@ -159,9 +169,22 @@ function P:Refresh()
 		nextline:SetText("|cff888888nothing ready|r")
 	end
 
-	local h = 58 + MAX_LINES * LINE_H + 18
+	-- reader liveness from the addon's own cast events
+	local now = GetTime()
+	local since = SS.LastCast and (now - SS.LastCast) or nil
+	if not SS.enabled then
+		readerline:SetText("")
+	elseif since == nil then
+		readerline:SetText("|cff888888reader: no cast seen yet|r")
+	elseif since < 3 then
+		readerline:SetText(string.format("|cff40ff40reader: pressing (last cast %.1fs ago)|r", since))
+	else
+		readerline:SetText(string.format("|cffaaaaaareader: no cast for %.0fs|r", since))
+	end
+
+	local h = ROWS_TOP + MAX_LINES * LINE_H + 18
 	frame:SetHeight(h)
-	foot:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -(58 + MAX_LINES * LINE_H))
+	foot:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -(ROWS_TOP + MAX_LINES * LINE_H))
 end
 
 local acc = 0

@@ -105,6 +105,12 @@ for _i in range(1, len(CHANNELS) + 1):
         MAGIC_SUFFIXES.append(_s)
 MAGIC_SUFFIX = MAGIC_SUFFIXES[0]
 
+# What the reader is doing with the beacon, published in every status so the
+# remote panel can show it.  state: starting | ok | scanning | stale | lost
+SCAN_INFO = {"state": "starting", "found": 0, "total": len(CHANNELS),
+             "anchor_ok": False, "hits": 0, "last_secs": None,
+             "rescans": 0, "clock": None}
+
 
 def decode_name(vals, prefix):
     """Rebuild a name from NAME_CHANNELS packed 3-bytes-per-channel values."""
@@ -166,6 +172,9 @@ class Beacons:
             return False
         self.addrs = addrs
         self.anchor = addrs.get("calibrate")
+        self.anchor_ok = True          # calibrate read 777 just now
+        self.hits = None               # no scan was run, the cache was used
+        self.diag = "from cache"
         return True
 
     def _save_cache(self):
@@ -268,6 +277,8 @@ class Beacons:
             self.addrs[name] = (good[0][0] if anchor is None
                                 else min(good, key=lambda hv: abs(hv[0] - anchor))[0])
         self.missing = [c for c in CHANNELS if c not in self.addrs]
+        self.hits = len(seen)
+        self.anchor_ok = anchor_ok
         self.diag = (f"hits={len(seen)} found={len(self.addrs)}/{nch} "
                      f"failed_reads={stats['failed']} "
                      f"anchor_ok={anchor_ok}")
@@ -287,6 +298,12 @@ class Beacons:
         a /reload the rebuilt frames are usually allocated close to the old
         ones, which turns a full ~80 s scan into about a second."""
         self.diag = ""
+        # re-read the memory map every time: WowMem caches it, and right after
+        # WoW starts (or after a reattach) that cached map is only the first
+        # few MB of a game that is still loading -- every later rescan then
+        # scanned that stale little list and found 2-3 channels out of 308
+        # (found 2026-12-25, the night WoW was restarted while the reader ran)
+        self.m.regions_list(refresh=True)
         if near:
             hits = {name: [] for name in CHANNELS}
             seen, stats = set(), {"failed": 0}
@@ -750,6 +767,8 @@ def snapshot(state, chosen, presses, last_press):
                   for i in range(1, N_TRIGGERS + 1)
                   if (state.get(f"cdStart{i}") or 0) or (state.get(f"cdDur{i}") or 0)},
         "foreground": bool(wow_foreground_cached()),
+        # beacon scan state: starting | ok | scanning | stale | lost
+        "scan": dict(SCAN_INFO),
     }
 
 
@@ -796,6 +815,7 @@ def main():
     while True:
         try:
             mem = WowMem()
+            t_first = time.time()
             bc = Beacons(mem)
             break
         except Exception as e:
@@ -814,6 +834,13 @@ def main():
         tail = bc.missing[-1]
         if tail in ("cdDur20", "cdDur19", "cdDur18", "cdStart20", "cdNow"):
             mon.log("beacons: the game seems to run an older addon build -- /reload in game to load the current one")
+
+    SCAN_INFO.update(state="ok" if len(bc.addrs) == len(CHANNELS) else "lost",
+                     found=len(bc.addrs), anchor_ok=bool(getattr(bc, "anchor_ok", False)),
+                     hits=getattr(bc, "hits", 0),
+                     last_secs=(round(time.time() - t_first, 1)
+                                if getattr(bc, "hits", None) is not None else None),
+                     clock=time.strftime("%H:%M:%S"))
 
     if once:
         vals = bc.read()
@@ -844,10 +871,16 @@ def main():
             state = bc.read()
             track_cooldowns(state)
             cal = state.get("calibrate")
+            if cal is not None and abs(cal - 777.0) <= 0.5 and SCAN_INFO["state"] != "ok":
+                SCAN_INFO.update(state="ok", found=len(bc.addrs),
+                                 clock=time.strftime("%H:%M:%S"))
             if (cal is None or abs(cal - 777.0) > 0.5) and now_scan - last_locate >= 15.0:
                 # the beacon moved (e.g. /reload rebuilt the frames): re-scan.
                 # rate-limited so a bad scan cannot spin the reader forever.
                 last_locate = now_scan
+                t_scan = time.time()
+                SCAN_INFO.update(state="scanning", clock=time.strftime("%H:%M:%S"),
+                                 rescans=SCAN_INFO["rescans"] + 1)
                 mon.log(f"rescan: calibrate={cal!r} (was {len(bc.addrs)}/{len(CHANNELS)} channels)")
                 # if the game was restarted the old handle points at a dead
                 # process: attach to the new Wow.exe before scanning
@@ -866,14 +899,21 @@ def main():
                     except Exception as e:
                         mon.log(f"reattach failed: {e!r}")
                 else:
-                    t_scan = time.time()
                     old_anchor = bc.anchor
                     bc.locate(near=old_anchor)
                     mon.log(f"rescan: {len(bc.addrs)}/{len(CHANNELS)} channels in "
                             f"{time.time() - t_scan:.1f}s, "
                             f"anchor={hex(bc.anchor) if bc.anchor else None} ({getattr(bc, 'diag', '')})")
+                SCAN_INFO.update(
+                    state="ok" if len(bc.addrs) == len(CHANNELS) else "lost",
+                    found=len(bc.addrs), anchor_ok=bool(getattr(bc, "anchor_ok", False)),
+                    hits=getattr(bc, "hits", 0),
+                    last_secs=round(time.time() - t_scan, 1),
+                    clock=time.strftime("%H:%M:%S"))
                 state = bc.read()
                 track_cooldowns(state)
+            elif cal is None or abs(cal - 777.0) > 0.5:
+                SCAN_INFO["state"] = "stale"      # bad beacon, rescan waiting
             i, name, key = choose(state)
             now = time.time()
             lock = entry_lock(state, i) if i else None
