@@ -19,6 +19,7 @@ SS.db = {}
 C_Spell = { GetSpellCooldown = function(id) return { startTime = 0, duration = 0, isActive = false } end }
 C_NamePlate = { GetNamePlates = function() return {} end }
 function GetTime() return _now or 1000 end
+function InCombatLockdown() return false end
 function CreateFrame() local f = {}; function f.RegisterEvent() end; function f:SetScript() end; return f end
 function UnitCastingInfo(unit) return _castName, "x", 0, 0, 0, false, "Cast-1", _ni, _castSid end
 function UnitChannelInfo(unit) return nil end

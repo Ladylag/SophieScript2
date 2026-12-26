@@ -298,9 +298,27 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("UNIT_SPELLCAST_START")
 ev:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
-ev:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+-- COMBAT_LOG_EVENT_UNFILTERED is a protected event: registering it while the
+-- UI is locked (i.e. a /reload in combat) is blocked by the game and pops
+-- up "SophieScript2 has been blocked from an action only available to the
+-- Blizzard UI".  So it is registered out of combat only, and again when a
+-- fight ends if it was not registered yet.
+local clogRegistered = false
+local function registerCombatLog()
+	if clogRegistered then return true end
+	if InCombatLockdown() then return false end
+	local ok = pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED")
+	if ok then clogRegistered = true end
+	return ok
+end
+registerCombatLog()
+
 ev:SetScript("OnEvent", function(self, event, ...)
-	if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+	if event == "PLAYER_REGEN_ENABLED" then
+		registerCombatLog()
+	elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
 		local unit, _, spellID = ...
 		Cc.RecordCast(unit, spellID)
 	elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
