@@ -84,6 +84,10 @@ CHANNELS += [f"rageAtLeast{i}" for i in range(1, N_TRIGGERS + 1)]
 CHANNELS += [f"rageBelow{i}" for i in range(1, N_TRIGGERS + 1)]
 # spell ID of each entry (0 = item or plain key entry); used for names
 CHANNELS += [f"spell{i}" for i in range(1, N_TRIGGERS + 1)]
+# diagnostics: the spell ID the entry's aura condition names (0 = none) and
+# whether the player has that aura right now (addon-side check)
+CHANNELS += [f"auraId{i}" for i in range(1, N_TRIGGERS + 1)]
+CHANNELS += [f"hasAura{i}" for i in range(1, N_TRIGGERS + 1)]
 # 1 while the player is typing in a chat window: hold every key so presses
 # don't land in the chat text
 CHANNELS.append("chatActive")
@@ -780,6 +784,8 @@ def describe(vals):
             else:
                 rem = "missing"
             parts.append(f"aura<={n(f'auraSoon{i}')}({rem})")
+        if n(f"auraId{i}"):
+            parts.append(f"aura#{n(f'auraId{i}')}={'has' if n(f'hasAura{i}') else 'no'}")
         if parts:
             conds.append(f"{i}:{','.join(parts)}")
     lines.append("cond     " + (" ".join(conds) if conds else "(none)"))
@@ -824,6 +830,11 @@ def snapshot(state, chosen, presses, last_press):
         # the spell each rotation entry casts (0 for items / plain key entries)
         "spells": {str(i): int(round(state.get(f"spell{i}") or 0))
                    for i in range(1, N_TRIGGERS + 1) if n(f"spell{i}")},
+        # diagnostics: the aura each entry's aura condition names, and whether
+        # the player has it right now
+        "auraIds": {str(i): int(round(state.get(f"auraId{i}") or 0))
+                    for i in range(1, N_TRIGGERS + 1) if n(f"auraId{i}")},
+        "hasAuras": [i for i in range(1, N_TRIGGERS + 1) if n(f"hasAura{i}")],
         "enemyCount": n("enemyCount"), "nameplateCount": n("nameplateCount"),
         "petCount": n("petCount"), "mask": n("mask"),
         "plates": plates,

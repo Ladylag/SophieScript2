@@ -279,6 +279,35 @@ local function spellbookIDsNamed(name)
 	return out
 end
 
+-- /ss aura [spellID]: list the player's auras and (with an ID) what
+-- C_UnitAuras.GetPlayerAuraBySpellID says about that spell -- the check the
+-- "You have" / "You don't have" conditions use.
+local function auraReport(rest)
+	local id = tonumber((rest or ""):match("%d+"))
+	msg("-- player auras --")
+	local n = 0
+	for i = 1, 64 do
+		local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, nil)
+		if not ok or not a then break end
+		n = n + 1
+		msg(string.format("  %2d %-8s %s  expire=%s", i, secVal(a.spellId),
+			tostring(a.name), secVal(a.expirationTime)))
+	end
+	msg("  count=" .. n)
+	if id then
+		local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+		local res
+		if not ok then
+			res = "ERROR " .. tostring(a)
+		elseif a then
+			res = "aura, expire=" .. secVal(a.expirationTime)
+		else
+			res = "nil (not on the player)"
+		end
+		msg(string.format("GetPlayerAuraBySpellID(%d) -> %s", id, res))
+	end
+end
+
 function SS.WhyReport(reason, quiet)
 	local R = SS.Rotation
 	local rot = R and R.Active()
@@ -419,6 +448,8 @@ function SS.HandleSlash(input)
 				end
 			end
 		end
+	elseif cmd == "aura" then
+		auraReport(rest)
 	elseif cmd == "why" then
 		SS.WhyReport(rest ~= "" and rest or "manual", false)
 	elseif cmd == "streamer" then

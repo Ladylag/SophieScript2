@@ -94,6 +94,12 @@ for i = 1, B.MAX do names[#names + 1] = "rageBelow" .. i end
 -- the spell ID of each entry (0 for items and plain key entries); the
 -- reader uses it to name the entry in its log / status page
 for i = 1, B.MAX do names[#names + 1] = "spell" .. i end
+-- the aura an entry's aura condition names (auraId<i>, 0 = no aura
+-- condition) and whether the player has that aura right now (hasAura<i>).
+-- Diagnostics for the status page: they show which spell ID an aura
+-- condition actually uses and whether the game reports that aura.
+for i = 1, B.MAX do names[#names + 1] = "auraId" .. i end
+for i = 1, B.MAX do names[#names + 1] = "hasAura" .. i end
 -- 1 while the player is typing in a chat window: the reader holds its keys
 -- so they don't land in the text being typed
 names[#names + 1] = "chatActive"
@@ -384,6 +390,27 @@ function B:Update()
 		vals["rageAtLeast" .. i] = p and p.rageAtLeast or 0
 		vals["rageBelow" .. i] = p and p.rageBelow or 0
 		vals["spell" .. i] = (trig and trig.Spell) or 0
+		-- diagnostics: the spell ID of the entry's first aura condition and
+		-- whether the player has that aura (addon-side check, plain)
+		local aid, ah = 0, 0
+		local entry = trig and trig.Entry
+		if entry then
+			for _, c in ipairs(entry.conds or {}) do
+				local t = c.type
+				if (c.spell or 0) > 0 and (t == "auraPlayer" or t == "noAuraPlayer"
+					or t == "auraTarget" or t == "noAuraTarget"
+					or t == "auraMissingParty" or t == "auraExpiresSoon") then
+					aid = c.spell
+					break
+				end
+			end
+		end
+		if aid > 0 then
+			local okA, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, aid)
+			if okA and a then ah = 1 end
+		end
+		vals["auraId" .. i] = aid
+		vals["hasAura" .. i] = ah
 		-- aura-expiry condition: threshold + the aura's expiration time
 		local soon = p and p.auraSecs or 0
 		local has, expire = 0, 0

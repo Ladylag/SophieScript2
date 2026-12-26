@@ -67,7 +67,7 @@ Instead the **addon** hands the numbers over through the UI:
 * Channel 10 (`calibrate`) is the constant 777: an offset self-check. If the
   reader does not see 777 next to its magic it re-scans.
 
-### Channel layout (405 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
+### Channel layout (453 channels, order is shared by `Beacon.lua` and `ss2reader.py`)
 
 | # | channel | meaning |
 |---|---|---|
@@ -528,7 +528,7 @@ entry (Thunder Clap).
 
 Now the beacon also carries **`cdActive<i>`** (1 while
 `C_Spell.GetSpellCooldown(...).isActive` is true, a plain boolean in combat;
-24 channels appended after `auraHas<i>`, **405 channels** in all), and
+24 channels appended after `auraHas<i>`; with the `auraId<i>` / `hasAura<i>` diagnostics below the beacon is **453 channels** in all), and
 `track_cooldowns` clears the remembered cooldown when the game reports 0/0 and
 either `cdActive` is 0 (ready) or 0/0 has held for `ZERO_RESET_SECS` (0.12 s) --
 a single odd sample is ignored.  During a GCD-length sample the real cooldown
@@ -536,6 +536,19 @@ is still kept (the GCD never shrinks a running cooldown), so a reset that
 happens under a GCD is picked up as soon as the GCD ends.  `tools/cdtest.py`
 covers a plain reset, a reset under a GCD, the odd-sample guard, normal expiry
 and the GCD/no-shrink rules in CI; the status JSON now lists `cdActive`.
+
+### Aura diagnostics: auraId<i>, hasAura<i>, /ss aura
+
+To see what an aura condition actually checks (the "Revenge!" proc entry), the
+beacon appends 24 `auraId<i>` channels (the spell ID of entry i's first aura
+condition: auraPlayer / noAuraPlayer / auraTarget / noAuraTarget /
+auraMissingParty / auraExpiresSoon; 0 = none) and 24 `hasAura<i>` channels (1
+while `C_UnitAuras.GetPlayerAuraBySpellID(auraId)` finds that aura on the
+player -- the same call the conditions use).  48 more channels, **453** in all;
+`channelcheck` and the reader's `CHANNELS` must change with them.  The status
+JSON lists them as `auraIds` and `hasAuras`, along with `spells` (each entry's
+spell ID), `playerAuraCount` and `targetAuraCount`.  In game, `/ss aura [id]`
+dumps the player's auras and what `GetPlayerAuraBySpellID(id)` returns.
 
 ### Aura expiry channel count
 
