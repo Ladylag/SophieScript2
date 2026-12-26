@@ -183,13 +183,12 @@ end
 -- Keys we may hand out for an entry that has no binding of its own.  Only
 -- keys that are completely unbound (GetBindingAction == "") are used, so we
 -- never overwrite anything the player relies on; RESERVED is an extra guard.
+-- Auto keys are plain F-keys and SHIFT-modified ones only: ALT / CTRL combos
+-- were awkward in game (Alt taps the UI / Ctrl combos), so they are not used.
 Br.AUTO_KEYS = {}
 for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "F" .. i end
 for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-F" .. i end
-for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "ALT-F" .. i end
-for i = 1, 12 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "CTRL-F" .. i end
 for i = 1, 9 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "SHIFT-" .. i end
-for i = 1, 9 do Br.AUTO_KEYS[#Br.AUTO_KEYS + 1] = "ALT-" .. i end
 
 Br.RESERVED = {}
 for _, k in ipairs({ "W", "A", "S", "D", "Q", "E", "R", "F", "Z", "X", "C", "V", "N", "M",

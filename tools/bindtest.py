@@ -81,6 +81,12 @@ for i, trig in ipairs(SS.Triggers) do
   out[#out + 1] = string.format("%d %s key=%s src=%s", i, trig.Name,
     r and r.key or "-", r and r.src or "-")
 end
+-- no ALT / CTRL keys may ever be handed out (plain F-keys and SHIFT only)
+local bad = {}
+for _, k in ipairs(Br.AUTO_KEYS) do
+  if k:find("ALT") or k:find("CTRL") then bad[#bad + 1] = k end
+end
+out[#out + 1] = "auto keys without alt/ctrl: " .. (#bad == 0 and "yes" or ("NO: " .. table.concat(bad, ",")))
 -- what the bindings table now holds for Thunder Clap
 out[#out + 1] = "binding SPELL Thunder Clap = " .. tostring(GetBindingKey("SPELL Thunder Clap"))
 out[#out + 1] = "binding SPELL Taunt = " .. tostring(GetBindingKey("SPELL Taunt"))
@@ -106,6 +112,10 @@ def main():
     b_tc = [l for l in lines if l.startswith("binding SPELL Thunder Clap")][0]
     if b_tc.endswith("nil"):
         print("FAIL: no SPELL Thunder Clap binding was made")
+        ok = False
+    alt = [l for l in lines if l.startswith("auto keys without alt/ctrl")][0]
+    if not alt.endswith("yes"):
+        print("FAIL: ALT/CTRL keys in AUTO_KEYS -> " + alt)
         ok = False
     sb = [l for l in lines if l.startswith("1 Shield Block")][0]
     if "key=R" not in sb or "src=bar" not in sb:
