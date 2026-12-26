@@ -127,6 +127,9 @@ function P:Refresh()
 	if (vals.petCount or 0) > 0 then
 		parts[#parts + 1] = string.format("in melee: %d", vals.petCount)
 	end
+	if vals.chatActive == 1 then
+		parts[#parts + 1] = "|cffffd100typing (reader holds keys)|r"
+	end
 	info:SetText(table.concat(parts, "   "))
 
 	local mask = vals.mask or 0

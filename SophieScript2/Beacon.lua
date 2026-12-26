@@ -308,8 +308,11 @@ function B:Update()
 		if not okS or shown then chat = 1 end
 	end
 	if chat == 0 then
+		local boxes = { _G.ChatFrameEditBox }
 		for i = 1, (NUM_CHAT_WINDOWS or 10) do
-			local eb = _G["ChatFrame" .. i .. "EditBox"]
+			boxes[#boxes + 1] = _G["ChatFrame" .. i .. "EditBox"]
+		end
+		for _, eb in pairs(boxes) do
 			if eb then
 				local okS, shown = pcall(eb.IsShown, eb)
 				local okF, foc = pcall(eb.HasFocus, eb)
