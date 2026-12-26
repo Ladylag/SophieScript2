@@ -65,6 +65,10 @@ local function OnUpdate(self, elapsed)
 		SS.LastBind = GetTime()
 		if SS.debug then log("bindings re-read") end
 	end
+	if SS.whyPending and GetTime() >= SS.whyPending then
+		SS.whyPending = nil
+		SS.WhyReport("combat-start", true)
+	end
 	if SS.Beacon then SS.Beacon:Update() end
 	if not SS.enabled or not SS.Bridge or not SS.Bridge.frame then return end
 	local idx = SS.EvaluateTriggers()
@@ -76,6 +80,7 @@ local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
+f:RegisterEvent("PLAYER_REGEN_DISABLED")
 f:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 -- keep the reader's keys in step with the player's real key bindings
 f:RegisterEvent("UPDATE_BINDINGS")
@@ -116,6 +121,13 @@ f:SetScript("OnEvent", function(self, event, ...)
 		end
 		if SS.Panel then SS.Panel:Init() end
 		msg(string.format("v%s loaded. ` toggles, /ss for commands.", SS.version))
+	elseif event == "PLAYER_REGEN_DISABLED" then
+		-- one automatic "why" snapshot per fight, 1.5 s in (the beacon and the
+		-- cast state have settled by then); stored in SS.db.whyReport
+		if SS.WhyReport and not SS.whyPending and (not SS.whyAutoAt or GetTime() - SS.whyAutoAt > 20) then
+			SS.whyAutoAt = GetTime()
+			SS.whyPending = GetTime() + 1.5
+		end
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		-- Rebinding only works out of combat; refresh after every fight.
 		SS.rebindPending = false
@@ -223,6 +235,75 @@ local function testReport()
 	probe("UnitCanAttack('player','target')", UnitCanAttack, "player", "target")
 end
 
+-- ── /ss why: why is an entry (not) eligible? ─────────────────────────────
+-- Prints every entry's per-condition result and, for spells, the raw API
+-- answers (known / IsPlayerSpell / usable / insufficient / range / cooldown)
+-- with any secret value called out as SECRET.  The whole report is also
+-- stored in SS.db.whyReport so it survives a /reload and can be read from
+-- the SavedVariables file.  An automatic (quiet) capture runs once per fight
+-- on PLAYER_REGEN_DISABLED, so simply fighting records the in-combat answer.
+local function secVal(v)
+	if v == nil then return "nil" end
+	if issecretvalue and issecretvalue(v) then return "SECRET" end
+	return tostring(v)
+end
+
+function SS.WhyReport(reason, quiet)
+	local R = SS.Rotation
+	local rot = R and R.Active()
+	local lines = {}
+	local function add(s)
+		lines[#lines + 1] = s
+		if not quiet then msg(s) end
+	end
+	local function flush()
+		SS.db = SS.db or {}
+		SS.db.whyReport = { at = date("%Y-%m-%d %H:%M:%S"), reason = tostring(reason), lines = lines }
+		if quiet then
+			msg("why report captured (" .. tostring(reason) .. ") -> /reload to save it")
+		end
+	end
+	add("── why (" .. tostring(reason or "manual") .. ") " .. date("%H:%M:%S") .. " inCombat=" .. tostring(InCombatLockdown()) .. " ──")
+	if not rot then add("no rotation"); flush(); return lines end
+	for i, e in ipairs(rot.entries) do
+		if i > R.MAX then break end
+		local fails, conds = {}, {}
+		for _, c in ipairs(e.conds or {}) do
+			local ok, res = pcall(R.EvalCond, e, c)
+			local pass = (ok and res) and true or false
+			conds[#conds + 1] = c.type .. "=" .. (ok and (res and "Y" or "n") or "ERR")
+			if not pass then fails[#fails + 1] = c.type end
+		end
+		local extra = ""
+		if e.kind == "spell" and e.spellID then
+			local id = e.spellID
+			local okK, known = pcall(C_SpellBook.IsSpellKnown, id)
+			local okP, ps = pcall(IsPlayerSpell, id)
+			local okU, u, ins = pcall(C_Spell.IsSpellUsable, id)
+			local okR, rng = pcall(C_Spell.IsSpellInRange, id, "target")
+			local okC, cd = pcall(C_Spell.GetSpellCooldown, id)
+			local cdTxt = "ERR"
+			if okC then
+				if type(cd) == "table" then
+					cdTxt = secVal(cd.startTime) .. "/" .. secVal(cd.duration) .. " act=" .. secVal(cd.isActive)
+				else
+					cdTxt = secVal(cd)
+				end
+			end
+			extra = string.format(" | known=%s playerSpell=%s usable=%s insuff=%s range=%s cd=%s",
+				okK and secVal(known) or "ERR", okP and secVal(ps) or "ERR",
+				okU and secVal(u) or "ERR", okU and secVal(ins) or "-",
+				okR and secVal(rng) or "ERR", cdTxt)
+		end
+		add(string.format("%2d %-20s %s%s%s", i, tostring(e.name or "?"),
+			#fails == 0 and "PASS" or ("FAIL(" .. table.concat(fails, ",") .. ")"),
+			extra, e.enabled == false and " [disabled]" or ""))
+		add("     " .. table.concat(conds, " "))
+	end
+	flush()
+	return lines
+end
+
 -- 12.x: the chat edit box looks commands up in hash_SlashCmdList, which is
 -- only rebuilt from SlashCmdList's untainted portion. Register in both.
 function SS.HandleSlash(input)
@@ -267,6 +348,20 @@ function SS.HandleSlash(input)
 	elseif cmd == "bindall" then
 		local ok, bound, failed = SS.Bridge:BindAll()
 		msg("bindall: " .. tostring(bound) .. " ok, failed=" .. table.concat(failed or {}, ","))
+	elseif cmd == "why" then
+		SS.WhyReport(rest ~= "" and rest or "manual", false)
+	elseif cmd == "streamer" then
+		if SS.Streamer then
+			local sub = (rest or ""):lower()
+			if sub == "lock" then
+				SS.Streamer.ToggleLock()
+			elseif sub == "reset" then
+				SS.Streamer.ResetPos()
+				SS.Msg("streamer recentred")
+			else
+				SS.Streamer.Toggle()
+			end
+		end
 	elseif cmd == "check" then
 		checkReport()
 	elseif cmd == "dump" then
@@ -288,7 +383,7 @@ function SS.HandleSlash(input)
 	elseif cmd == "bindings" then
 		for _, l in ipairs(SS.Bridge:BindingReport()) do msg(l) end
 	else
-		msg("commands: editor | status | on | off | toggle | panel | rotation <name> | bind | check | dump | test | debug | bindings | beacon")
+		msg("commands: editor | streamer [lock|reset] | why | status | on | off | toggle | panel | rotation <name> | bind | check | dump | test | debug | bindings | beacon")
 	end
 end
 

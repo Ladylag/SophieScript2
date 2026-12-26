@@ -13,4 +13,5 @@ Triggers.lua
 Bridge.lua
 Beacon.lua
 Panel.lua
+Streamer.lua
 Editor.lua
