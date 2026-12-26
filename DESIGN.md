@@ -385,6 +385,12 @@ cc.notInterruptible[spellID] = true
 
 * `UNIT_SPELLCAST_START` / `UNIT_SPELLCAST_CHANNEL_START` record which spells
   each mob casts (target and nameplate units).
+* `COMBAT_LOG_EVENT_UNFILTERED` is a **protected event**: registering it
+  while the UI is locked (a `/reload` in combat) is blocked by the game and
+  pops "SophieScript2 has been blocked from an action only available to the
+  Blizzard UI" (`ADDON_ACTION_FORBIDDEN`, `Frame:RegisterEvent`), aborting the
+  rest of Cc.lua's load.  Cc.lua therefore registers it out of combat only
+  (`InCombatLockdown` check) and retries on `PLAYER_REGEN_ENABLED`.
 * `COMBAT_LOG_EVENT_UNFILTERED`: our Shockwave / Storm Bolt landing as
   `SPELL_AURA_APPLIED` -> mob not CC-immune; `SPELL_MISSED` with missType
   `IMMUNE` -> mob is CC-immune.
